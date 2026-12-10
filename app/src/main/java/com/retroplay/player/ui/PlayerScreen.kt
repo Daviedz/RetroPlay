@@ -81,6 +81,14 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                     text = { Text(u.notes.ifBlank { "A new version is ready to install." }) },
                 )
             }
+            c.audioInfo?.let { txt ->
+                AlertDialog(
+                    onDismissRequest = { c.audioInfo = null },
+                    confirmButton = { TextButton(onClick = { c.audioInfo = null }) { Text("OK") } },
+                    title = { Text("Audio output" + (c.dacName?.let { " · $it" } ?: "")) },
+                    text = { Text(txt) },
+                )
+            }
             if (showHelp) {
                 AlertDialog(
                     onDismissRequest = { showHelp = false },

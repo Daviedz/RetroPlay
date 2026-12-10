@@ -1,6 +1,7 @@
 package com.retroplay.player.ui
 
 import com.retroplay.player.player.LibTab
+import com.retroplay.player.player.OutputMode
 import com.retroplay.player.player.PlayerController
 import com.retroplay.player.player.SkinId
 
@@ -36,6 +37,10 @@ fun optionsMenu(c: PlayerController) = skinMenu(c) + listOf(
     MenuItem("Repeat", checked = c.repeatOn) { c.toggleRepeat() },
     MenuItem("Show time remaining", checked = c.showRemaining) { c.showRemaining = !c.showRemaining },
     MenuItem("Show player on lock screen", checked = c.showOnLock) { c.showOnLock = !c.showOnLock },
+    MenuItem("Audio output: ${c.outputStatus}…") { c.showAudioInfo() },
+) + OutputMode.entries.map { m ->
+    MenuItem("  ${m.label}", checked = c.outputMode == m) { c.chooseOutputMode(m) }
+} + listOf(
     MenuItem("Check for updates…") { c.checkForUpdate() },
     MenuItem("Share debug log…") { c.shareDebugLog() },
 ) + listOf("Small", "Medium").mapIndexed { i, name ->
@@ -106,4 +111,6 @@ const val HELP_TEXT = """• Tap a playlist row to select it, double-tap to play
 • VOL is your phone's media volume: the volume keys move the slider and the slider moves the phone volume.
 • Lock screen: playback controls with cover art appear there automatically. With "Show player on lock screen" (Options) on, if RetroPlay is open when you lock the phone it reappears when you wake it, and tapping the lock-screen controls opens it without unlocking.
 • Home-screen widget: tap its ≡ to switch between Small and Medium (also in Options). Resize the widget by long-pressing it.
-• Switch skins from the ≡ menu (Classic) or Options (Chrome 2K)."""
+• Switch skins from the ≡ menu (Classic) or Options (Chrome 2K).
+• Equalizer: GEQ / PEQ switches between the 10-band graphic EQ and the parametric EQ. Parametric: drag a numbered point on the graph (sideways = frequency, up/down = gain), pick a band with 1–6, set its type (peak, shelves, cuts) and its Q (width: higher = narrower).
+• USB DAC: Options → Audio output. "Original sample rate" switches the DAC to each song's own rate (no resampling). "Bit-perfect" sends the samples unchanged (Android 14+, if the phone offers it for your DAC): the equalizer and balance are off then, and loudness is set on the DAC, so start low."""

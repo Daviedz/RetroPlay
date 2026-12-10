@@ -12,7 +12,12 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.compose.ui.graphics.asAndroidBitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.media.AudioManager
 import android.net.Uri
 import android.widget.Toast
@@ -77,6 +82,21 @@ class PlayerController(private val app: Application) {
     var eqOn by mutableStateOf(true); private set
     var preamp by mutableFloatStateOf(0f); private set
     val bands = mutableStateListOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+    // parametric EQ (2026-12-10): its own filters and preamp, chosen with eqMode
+    var eqMode by mutableStateOf(EqMode.GRAPHIC); private set
+    val peq = mutableStateListOf<PeqBand>().apply { addAll(ParamEq.DEFAULT) }
+    var peqSel by mutableIntStateOf(0)
+    var peqPreamp by mutableFloatStateOf(0f); private set
+
+    // ---- audio output (USB DAC, bit-perfect; 2026-12-10)
+    var outputMode by mutableStateOf(OutputMode.NORMAL); private set
+    var dacName by mutableStateOf<String?>(null); private set
+    /** What the current track is using, e.g. "Bit-perfect 96 kHz / 24-bit". */
+    var outputStatus by mutableStateOf("Normal"); private set
+    /** Text for the Audio output dialog (null = closed). */
+    var audioInfo by mutableStateOf<String?>(null)
+    private var route: UsbRoute? = null
+    private var resumeAtMs = -1L
 
     // ---- look
     var skin by mutableStateOf(SkinId.CLASSIC); private set
@@ -203,6 +223,18 @@ class PlayerController(private val app: Application) {
         )
         applyVolume()
         pollSystemVolume()
+        refreshDac()
+        audioManager.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { refreshDac() }
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
+                val r = route
+                if (r != null && removed?.any { it.id == r.device.id } == true) {
+                    route = null
+                    outputStatus = "Normal (DAC unplugged)"
+                }
+                refreshDac()
+            }
+        }, Handler(Looper.getMainLooper()))
         mainScope.launch {
             while (isActive) {
                 // One bad tick must never kill the loop (it drives the clock, visualizer and widget)
@@ -228,14 +260,18 @@ class PlayerController(private val app: Application) {
         val t = playlist.getOrNull(current) ?: return
         loadedIndex = current
         onTrackChangedForLyrics()
-        try {
-            engine.load(t.uri)
-        } catch (e: Exception) {
-            loadedIndex = -1
-            playState = PlayState.STOPPED
-            toast("Can't open: ${t.title}")
-            refreshService()
-            return
+        val dac = if (outputMode != OutputMode.NORMAL && !t.isStream && UsbAudio.supported) UsbAudio.dac(audioManager) else null
+        if (dac == null) {
+            clearRoute()
+            setStatus(if (outputMode != OutputMode.NORMAL && !t.isStream) (if (UsbAudio.supported) "Normal (no USB DAC)" else "Normal (needs Android 14)") else if (t.isStream && outputMode != OutputMode.NORMAL) "Normal (internet radio)" else "Normal")
+            safeLoad(t) { engine.load(t.uri) }
+        } else {
+            val index = current
+            mainScope.launch {
+                val tf = withContext(Dispatchers.IO) { UsbAudio.trackFormat(app, t.uri) }
+                if (current != index || loadedIndex != index) return@launch      // another track was chosen meanwhile
+                loadUsb(t, dac, tf)
+            }
         }
         if (t.isStream) return
         mainScope.launch {
@@ -244,12 +280,98 @@ class PlayerController(private val app: Application) {
         }
     }
 
+    private fun safeLoad(t: Track, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            loadedIndex = -1
+            playState = PlayState.STOPPED
+            toast("Can't open: ${t.title}")
+            refreshService()
+        }
+    }
+
+    /** USB DAC: switch the DAC to the track's own rate (and bit-perfect when chosen and offered), then load. */
+    private fun loadUsb(t: Track, dac: AudioDeviceInfo, tf: TrackFormat?) {
+        if (Build.VERSION.SDK_INT < 34 || tf == null || tf.rate <= 0) {
+            clearRoute(); setStatus("USB DAC (format unknown)")
+            safeLoad(t) { engine.load(t.uri, dac) }
+            return
+        }
+        val wantBp = outputMode == OutputMode.BIT_PERFECT
+        var mixer = UsbAudio.pickMixer(audioManager, dac, tf, wantBp)
+        val bp = wantBp && mixer != null
+        if (mixer == null) mixer = UsbAudio.pickMixer(audioManager, dac, tf, false)
+        val khz = UsbAudio.khz(tf.rate)
+        if (mixer == null || !UsbAudio.apply(audioManager, engine.attributes, dac, mixer)) {
+            clearRoute()
+            setStatus("USB DAC, resampled ($khz kHz not offered)")
+            android.util.Log.i(UsbAudio.TAG, "no DAC mode for ${tf.rate} Hz ${tf.bits}-bit ${tf.mime}")
+            safeLoad(t) { engine.load(t.uri, dac) }
+            return
+        }
+        val r = UsbRoute(dac, bp, mixer.format.sampleRate, mixer.format.encoding)
+        route = r
+        val src = if (tf.bits > 0) "${tf.bits}-bit" else tf.mime.substringAfter('/')
+        setStatus(
+            if (bp) "Bit-perfect $khz kHz / $src (DAC ${r.bitsLabel})"
+            else "USB DAC $khz kHz original rate" + if (wantBp) " (bit-perfect not offered)" else ""
+        )
+        android.util.Log.i(UsbAudio.TAG, "route: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} enc ${r.encoding} bitPerfect=$bp")
+        safeLoad(t) { if (bp) engine.loadBitPerfect(t.uri, dac, r.rate, r.encoding) else engine.load(t.uri, dac) }
+    }
+
+    private fun clearRoute() {
+        route?.let { UsbAudio.clear(audioManager, engine.attributes, it.device) }
+        route = null
+    }
+
+    private fun setStatus(s: String) {
+        if (s != outputStatus && outputMode != OutputMode.NORMAL) toast(s)
+        outputStatus = s
+    }
+
+    private fun refreshDac() {
+        dacName = UsbAudio.dac(audioManager)?.let { it.productName?.toString()?.ifBlank { null } ?: "USB audio" }
+    }
+
+    /** Options → Audio output. Reloads the playing track at the same spot so the change is heard at once. */
+    fun chooseOutputMode(m: OutputMode) {
+        if (m == outputMode) return
+        outputMode = m
+        if (m == OutputMode.NORMAL) clearRoute()
+        save()
+        if (m != OutputMode.NORMAL) showAudioInfo()
+        val t = currentTrack
+        if (t != null && !t.isStream && loadedIndex == current && engine.prepared) {
+            resumeAtMs = engine.position.toLong()
+            playWhenReady = playState == PlayState.PLAYING
+            if (playState == PlayState.PLAYING) engine.pause()
+            loadCurrent()
+        } else if (m == OutputMode.NORMAL) outputStatus = "Normal"
+    }
+
+    fun showAudioInfo() {
+        val dac = UsbAudio.dac(audioManager)
+        val notes = when (outputMode) {
+            OutputMode.NORMAL -> "Audio goes through Android's mixer as usual (volume, balance and equalizer all work)."
+            OutputMode.NATIVE_RATE -> "The DAC is switched to each song's own sample rate (44.1, 48, 96, 192 kHz ...), so Android does not resample it. Volume, balance and the equalizer still work."
+            OutputMode.BIT_PERFECT -> "Each song's samples go to the DAC unchanged. While bit-perfect is active the equalizer and balance are off, and the phone volume may not change the loudness: use the DAC's or amplifier's volume and START LOW. Songs the DAC can't take bit-perfect play with \"original sample rate\" instead. Internet radio always plays normally."
+        }
+        audioInfo = "Now: $outputStatus\n\n$notes\n\n" + UsbAudio.describe(audioManager, dac)
+    }
+
     private fun handlePrepared() {
         if (currentTrack?.isStream == true) durationMs = 0
         else engine.duration.toLong().takeIf { it > 0 }?.let { durationMs = it }
         applyVolume()
         applyEq()
         engine.setVisualizer(visMode != VisMode.OFF && hasVisPermission)
+        if (resumeAtMs > 0) {
+            engine.seekTo(resumeAtMs.toInt())
+            positionMs = resumeAtMs
+        }
+        resumeAtMs = -1
         if (playWhenReady) startPlayback()
     }
 
@@ -421,7 +543,42 @@ class PlayerController(private val app: Application) {
 
     private fun snap(db: Float) = if (abs(db) < 0.7f) 0f else db.coerceIn(-12f, 12f)
 
-    private fun applyEq() = engine.applyEq(eqOn, preamp, bands.toList())
+    private fun applyEq() {
+        if (eqMode == EqMode.GRAPHIC) {
+            val b = bands.toList()
+            engine.applyEqCurve(eqOn, preamp) { hz -> ParamEq.graphicDb(b, hz) }
+        } else {
+            val f = peq.toList()
+            engine.applyEqCurve(eqOn, peqPreamp) { hz -> ParamEq.responseDb(f, hz) }
+        }
+    }
+
+    fun toggleEqMode() {
+        eqMode = if (eqMode == EqMode.GRAPHIC) EqMode.PARAMETRIC else EqMode.GRAPHIC
+        applyEq()
+    }
+
+    fun setPeqBand(i: Int, b: PeqBand) {
+        if (i !in peq.indices) return
+        peq[i] = b.copy(
+            freq = b.freq.coerceIn(ParamEq.MIN_HZ, ParamEq.MAX_HZ),
+            gain = if (abs(b.gain) < 0.3f) 0f else b.gain.coerceIn(-12f, 12f),
+            q = b.q.coerceIn(ParamEq.MIN_Q, ParamEq.MAX_Q),
+        )
+        applyEq()
+    }
+
+    fun setPeqPreampDb(db: Float) {
+        peqPreamp = snap(db)
+        applyEq()
+    }
+
+    fun applyPeqPreset(p: PeqPreset) {
+        peqPreamp = p.preamp
+        peq.clear(); peq.addAll(p.bands)
+        peqSel = peqSel.coerceIn(0, peq.lastIndex)
+        applyEq()
+    }
 
     // ============================================================== visualizer
 
@@ -871,6 +1028,10 @@ class PlayerController(private val app: Application) {
             .putBoolean("showEq", showEq)
             .putBoolean("showPl", showPl)
             .putBoolean("remaining", showRemaining)
+            .putString("outMode", outputMode.name)
+            .putString("eqMode", eqMode.name)
+            .putString("peq", ParamEq.toJson(peq))
+            .putFloat("peqPre", peqPreamp)
             .apply()
     }
 
@@ -913,6 +1074,10 @@ class PlayerController(private val app: Application) {
             }
             showArt = prefs.getBoolean("showArt", true)
             showOnLock = prefs.getBoolean("showOnLock", true)
+            eqMode = runCatching { EqMode.valueOf(prefs.getString("eqMode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC)
+            ParamEq.fromJson(prefs.getString("peq", null))?.let { peq.clear(); peq.addAll(it) }
+            peqPreamp = prefs.getFloat("peqPre", 0f)
+            outputMode = runCatching { OutputMode.valueOf(prefs.getString("outMode", "NORMAL")!!) }.getOrDefault(OutputMode.NORMAL)
             widgetLcd = prefs.getInt("widgetLcd", 1).coerceIn(0, 1)
             current = prefs.getInt("current", if (playlist.isEmpty()) -1 else 0)
                 .coerceIn(-1, playlist.lastIndex)

@@ -12,8 +12,8 @@ android {
         applicationId = "com.retroplay.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.9.15"
+        versionCode = 26
+        versionName = "1.11.0"
     }
 
     signingConfigs {
