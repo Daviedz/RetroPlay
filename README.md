@@ -8,9 +8,22 @@ An Android music player with a classic late-90s desktop-player layout, written i
 
 All skins are original artwork drawn in code. They borrow the style of the era but contain no copied skin graphics or logos.
 
+## Download
+Get the latest signed APK from the [Releases page](https://github.com/Daviedz/RetroPlay/releases/latest). Once it's installed, RetroPlay tells you about new versions and can install them itself (see **Updates** below).
+
 ## Features
-- **Main window**: time display (tap it to switch between elapsed and remaining; it blinks while paused), a scrolling title, kbps / kHz / mono-stereo readouts, a spectrum or oscilloscope visualizer (tap it to change mode), volume, balance, seek bar, Prev / Play / Pause / Stop / Next / Eject, Shuffle and Repeat.
-- **Equalizer**: 10 bands (60 Hz–16 kHz) plus a preamp, an on/off switch, a curve preview and 11 presets. Your phone may have fewer hardware EQ bands than 10; the 10-band curve is interpolated onto however many it has.
+- **Main window**: time display (tap it to switch between elapsed and remaining; it blinks while paused), a scrolling title, kbps / kHz / mono-stereo readouts, the file format (FLAC, MP3, AAC, ALAC, WAV, AIFF, OGG, OPUS …), a spectrum or oscilloscope visualizer (tap it to change mode), volume, balance, seek bar, Prev / Play / Pause / Stop / Next / Eject, Shuffle and Repeat.
+- **Equalizer**: the GEQ / PEQ button switches between two equalizers. Both have a preamp, an on/off switch, a curve preview and their own presets, and RESET and PRESETS act on the one shown.
+  - **Graphic (GEQ)**: 10 sliders (60 Hz–16 kHz) and 11 presets.
+  - **Parametric (PEQ)**: 6 bands on a frequency graph. Drag a numbered point (sideways = frequency, up / down = gain), or pick a band with 1–6 and set its frequency, gain and Q (width: higher = narrower). Each band can be a peak, low shelf, high shelf, low cut or high cut, or switched off. 8 presets (bass / treble shelves, V-shape, warm, vocal presence, de-harsh, rumble cut).
+  - On Android 9 and newer the curve is applied through a 32-band equalizer, so it follows the curve closely. On older phones it's fitted onto however many bands the phone's built-in equalizer has.
+- **Audio output / USB DAC** (Options → Audio output): plug in a USB DAC (USB-C or through an OTG adapter) and choose a mode. The Options entry also shows the connected DAC's sample rates and bit depths and what the phone offers for it.
+  - **Normal (Android mixer)**: the usual Android output.
+  - **USB DAC: original sample rate**: the DAC is switched to each song's own sample rate, so Android doesn't resample it. Volume, balance and the equalizer still work.
+  - **USB DAC: bit-perfect**: the song's samples reach the DAC unchanged (no resampling, mixing, volume or effects). Needs Android 14 or newer, and a phone that offers bit-perfect for that DAC. The equalizer and balance are off in this mode and loudness is set on the DAC, so start with its volume low. The visualizer still works.
+  - USB modes need Android 14 or newer. Internet radio always uses the normal output.
+- **Song search** (playlist MISC → Search…): find songs on the phone by title or by artist, then play the results or add them to the playlist.
+- **Lyrics**: the LYRICS button on the album art window (or View → Lyrics) shows the current song's lyrics full screen. They come from the free lrclib.net database; synced lyrics scroll along with the music.
 - **Playlist**: tap a row to select it and double-tap to play it. The buttons work as follows:
   - ADD picks files or scans the device library.
   - REM removes, crops or clears.
@@ -39,7 +52,8 @@ All skins are original artwork drawn in code. They borrow the style of the era b
   - EQ turns the equalizer on or off. ART swaps the spectrum for the album cover. PL and ML open the app. Eject opens the file picker.
   - The widget redraws twice a second only while music plays, the screen is on and the app itself isn't open.
 - **Layout**: the playlist window stretches to fill the remaining screen height, so its buttons stay visible.
-- **Update notification**: about twice a day, even with the app closed, RetroPlay checks GitHub for a new release and posts a notification (once per release). Tap it to open the app and install. Needs the notification permission.
+- **Updates**: Options → "Check for updates…" looks for a new release on GitHub and installs it inside the app. About twice a day, even with the app closed, RetroPlay also checks by itself and posts a notification (once per release); tap it to open the app and install. Android asks once for permission to install apps from RetroPlay.
+- **Share debug log** (Options): sends RetroPlay's own recent log and a short state summary through the share sheet, for bug reports.
 - **Saved settings**: the playlist, skin, EQ, volume and the other settings are kept between launches.
 
 ## Build
@@ -51,13 +65,35 @@ All skins are original artwork drawn in code. They borrow the style of the era b
 ## Permissions
 - **Music / audio files**: needed only for "Scan device music". Files picked with ADD don't need it.
 - **Record audio**: Android requires it before an app can use its audio Visualizer. Nothing is recorded. If you deny it, the visualizer stays off.
-- **Notifications**: used for the playback controls.
+- **Notifications**: used for the playback controls and the update notification.
+- **Internet**: used for radio, lyrics and update checks.
+- **Install unknown apps**: asked for only when you install an update from inside RetroPlay.
 
 ## Code map
-- `player/AudioEngine.kt` wraps MediaPlayer together with the Equalizer and Visualizer effects, all on one fixed audio session.
+- `player/AudioEngine.kt` wraps MediaPlayer together with the equalizer (DynamicsProcessing, or the platform Equalizer on older phones) and Visualizer effects, all on one fixed audio session.
+- `player/UsbAudio.kt` finds the USB DAC and picks its mode with the Android 14 mixer-attributes API (`setPreferredMixerAttributes`, bit-perfect or default behaviour).
+- `player/PcmEngine.kt` is the bit-perfect player: MediaExtractor + MediaCodec decode to exact integer PCM (16, 24 or 32-bit) written to an AudioTrack routed to the DAC, with its own FFT for the visualizer.
+- `player/ParamEq.kt` holds the parametric EQ bands, presets and maths (RBJ Audio EQ Cookbook filters).
+- `player/MediaLibrary.kt` scans the phone's music and reads each song's kbps / kHz / channels / format.
+- `player/Lyrics.kt` fetches lyrics from lrclib.net; `player/Updater.kt` checks GitHub Releases and installs updates.
 - `player/PlayerController.kt` holds all player state and Winamp-style transport logic, plus the playlist and persistence code.
 - `PlaybackService.kt` is the foreground service and its notification.
 - `ui/Skin.kt` has the skins' colours and fonts. Add another skin here (square bevelled skins reuse the Classic layout via `isClassic`; the home-screen widget's drawables are `res/drawable/widget_*_<skin>.xml`).
 - `ui/Widgets.kt` holds the bevels, buttons, sliders, LCD, marquee, visualizer and menus.
 - `ui/MainWindows.kt` lays out the main window for each skin.
-- `ui/EqWindow.kt` and `ui/PlaylistWindow.kt` are the equalizer and playlist windows.
+- `ui/EqWindow.kt` is the equalizer window (graphic sliders and the parametric graph); `ui/PlaylistWindow.kt` is the playlist window.
+- `ui/SearchDialog.kt` and `ui/LyricsOverlay.kt` are the song search window and the lyrics view.
+
+## Releases
+Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
+
+## What's new
+- **1.11.1**: file format shown on the main window (FLAC, MP3, AAC, ALAC, WAV …).
+- **1.11.0**: USB DAC output modes (original sample rate and bit-perfect, Android 14+); parametric equalizer with a GEQ / PEQ switch; the equalizer now uses a 32-band DynamicsProcessing curve on Android 9+.
+- **1.9.15**: Graphite seek and balance bars and spectrum peaks in silver.
+- **1.9.14**: new Graphite skin.
+- **1.9.13**: background update check with a notification.
+- **1.9.12**: long-press songs to make a new saved playlist or add them to one.
+- **1.9.3–1.9.11**: song search, lyrics view and LYRICS button, gradient seek bar, Share debug log, home-screen widget fixes.
+- **1.9**: in-app updates from GitHub Releases.
+- **1.8**: green / red balance bar, live-radio seek sweep, widget updates.
