@@ -133,10 +133,13 @@ object MediaLibrary {
         var kbps = 0
         var khz = 0
         var stereo = true
+        var container: String? = null
+        var codec: String? = null
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(ctx, uri)
             kbps = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0) / 1000
+            container = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
         } catch (_: Exception) {
         } finally {
             try { r.release() } catch (_: Exception) {}
@@ -147,6 +150,7 @@ object MediaLibrary {
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    codec = f.getString(MediaFormat.KEY_MIME)
                     if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) khz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE) / 1000
                     if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) stereo = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) > 1
                     if (kbps == 0 && f.containsKey(MediaFormat.KEY_BIT_RATE)) kbps = f.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
@@ -157,8 +161,62 @@ object MediaLibrary {
         } finally {
             ex.release()
         }
-        StreamInfo(kbps, khz, stereo)
+        StreamInfo(kbps, khz, stereo, formatLabel(codec, container, fileName(ctx, uri)))
     } catch (_: Exception) {
         null
+    }
+
+    /** The file's name (for its extension), from the content provider or the path. */
+    private fun fileName(ctx: Context, uri: Uri): String? = try {
+        if (uri.scheme == "content") ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } else uri.lastPathSegment
+    } catch (_: Exception) {
+        uri.lastPathSegment
+    }
+
+    /**
+     * Short format name for the main window. The codec decides first (an .m4a can hold AAC or ALAC), then the
+     * container (raw PCM = WAV or AIFF), then the file extension.
+     */
+    fun formatLabel(codec: String?, container: String?, name: String?): String {
+        val ext = name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        val cont = container?.lowercase().orEmpty()
+        return when (codec?.lowercase()) {
+            "audio/mpeg" -> "MP3"
+            "audio/mpeg-l2" -> "MP2"
+            "audio/flac" -> "FLAC"
+            "audio/alac" -> "ALAC"
+            "audio/mp4a-latm" -> "AAC"
+            "audio/vorbis" -> "OGG"
+            "audio/opus" -> "OPUS"
+            "audio/3gpp", "audio/amr-wb" -> "AMR"
+            "audio/x-ms-wma" -> "WMA"
+            "audio/ac3" -> "AC3"
+            "audio/eac3", "audio/eac3-joc" -> "EAC3"
+            "audio/ac4" -> "AC4"
+            "audio/x-ape", "audio/ape" -> "APE"
+            "audio/x-dsd", "audio/dsd" -> "DSD"
+            "audio/g711-alaw", "audio/g711-mlaw" -> "WAV"
+            // Android's FLAC reader decodes inside the extractor and reports "audio/raw", so raw PCM is only WAV
+            // when neither the container nor the extension says otherwise.
+            "audio/raw" -> when {
+                "flac" in cont || ext == "flac" -> "FLAC"
+                "aif" in cont || ext.startsWith("aif") -> "AIFF"
+                "dsf" in cont || "dff" in cont || ext == "dsf" || ext == "dff" -> "DSD"
+                "ape" in cont || ext == "ape" -> "APE"
+                "wv" in cont || ext == "wv" -> "WV"
+                else -> "WAV"
+            }
+            else -> when {
+                ext.isNotEmpty() && ext.length <= 4 && ext.all { it.isLetterOrDigit() } -> ext.uppercase()
+                "flac" in cont -> "FLAC"
+                "mpeg" in cont -> "MP3"
+                "wav" in cont -> "WAV"
+                "ogg" in cont -> "OGG"
+                "mp4" in cont -> "M4A"
+                else -> ""
+            }
+        }
     }
 }

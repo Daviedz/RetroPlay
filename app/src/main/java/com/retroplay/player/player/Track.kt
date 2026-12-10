@@ -37,7 +37,8 @@ data class Folder(val path: String, val tracks: List<Track>) {
     val name: String get() = path.trimEnd('/').substringAfterLast('/').ifBlank { path.ifBlank { "/" } }
 }
 
-data class StreamInfo(val kbps: Int, val khz: Int, val stereo: Boolean)
+/** Shown on the main window: bit rate, sample rate, mono/stereo and the file format ("FLAC", "MP3", "AAC" ...). */
+data class StreamInfo(val kbps: Int, val khz: Int, val stereo: Boolean, val format: String = "")
 
 enum class PlayState { STOPPED, PLAYING, PAUSED }
 

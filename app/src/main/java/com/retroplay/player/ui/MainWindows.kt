@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -75,7 +76,8 @@ fun ClassicMainWindow(c: PlayerController) {
                     InfoCell(c.info?.kbps)
                     FaceLabel("kbps", Modifier.padding(start = 3.dp, end = 5.dp))
                     InfoCell(c.info?.khz)
-                    FaceLabel("kHz", Modifier.padding(start = 3.dp))
+                    FaceLabel("kHz", Modifier.padding(start = 3.dp, end = 5.dp))
+                    FormatCell(c.info?.format)
                     Spacer(Modifier.weight(1f))
                     val stereo = c.info?.stereo
                     Column(horizontalAlignment = Alignment.End) {
@@ -160,6 +162,22 @@ private fun InfoCell(value: Int?) {
     }
 }
 
+/** File format (FLAC, MP3 ...) in an LCD cell next to kbps / kHz; empty while nothing is loaded. */
+@Composable
+private fun FormatCell(format: String?) {
+    val s = LocalSkin.current
+    Box(
+        Modifier.widthIn(min = 34.dp).height(16.dp).background(s.lcdTop).bevel(s.edgeDark, s.edgeLight),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            format.orEmpty(),
+            color = s.lcdText, fontSize = 10.sp, fontFamily = s.lcdFont, fontWeight = FontWeight.Bold,
+            maxLines = 1, modifier = Modifier.padding(horizontal = 3.dp),
+        )
+    }
+}
+
 /** Volume bar shifts green → orange → red as it gets louder. */
 private fun volumeColor(v: Float): Color = when {
     v < 0.5f -> lerp(Color(0xFF2DB84A), Color(0xFFE8A33A), v / 0.5f)
@@ -193,7 +211,10 @@ fun ModernMainWindow(c: PlayerController) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Badge("KBPS", c.info?.kbps?.takeIf { it > 0 }?.toString() ?: "--")
                             Badge("KHZ", c.info?.khz?.takeIf { it > 0 }?.toString() ?: "--")
-                            Badge(null, if (c.info?.stereo == false) "MONO" else "STEREO")
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                c.info?.format?.takeIf { it.isNotEmpty() }?.let { Badge(null, it) }
+                                Badge(null, if (c.info?.stereo == false) "MONO" else "STEREO")
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
                         VisDisplay(c, Modifier.weight(1f).fillMaxHeight(0.85f), segmented = true)
