@@ -27,10 +27,11 @@ data class TrackFormat(val rate: Int, val channels: Int, val bits: Int, val mime
 data class UsbRoute(
     val device: AudioDeviceInfo,
     val bitPerfect: Boolean,
-    val rate: Int,
-    val encoding: Int,
+    val format: AudioFormat,       // the DAC mode exactly as the phone offered it (rate, encoding, channel mask)
 ) {
-    val bitsLabel: String get() = UsbAudio.encodingBits(encoding)?.let { "$it-bit" } ?: "?"
+    val rate: Int get() = format.sampleRate
+    val encoding: Int get() = format.encoding
+    val bitsLabel: String get() = UsbAudio.encodingName(encoding)
 }
 
 /**
@@ -41,6 +42,48 @@ data class UsbRoute(
  */
 object UsbAudio {
     const val TAG = "RetroPlayAudio"
+
+    /**
+     * RetroPlay's own audio log (last 80 lines), added to "Share debug log". The system log is not enough: on some
+     * phones (MIUI) it fills with other messages within minutes and RetroPlay's lines are gone.
+     */
+    private val ring = ArrayDeque<String>()
+
+    fun note(msg: String, e: Throwable? = null) {
+        if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e)
+        val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + msg +
+            (e?.let { " ($it)" } ?: "")
+        synchronized(ring) { ring.addLast(line); while (ring.size > 80) ring.removeFirst() }
+    }
+
+    fun dump(): String = synchronized(ring) { ring.joinToString("\n") }
+
+    fun encodingName(enc: Int): String = when (enc) {
+        AudioFormat.ENCODING_PCM_FLOAT -> "32-bit float"
+        else -> encodingBits(enc)?.let { "$it-bit" } ?: "encoding $enc"
+    }
+
+    /** One DAC mode as text, e.g. "44.1 kHz 24-bit 2ch (mask 0xc) BIT_PERFECT". */
+    @RequiresApi(34)
+    fun mixerText(m: AudioMixerAttributes): String {
+        val f = m.format
+        val mask = if (f.channelMask != 0) "mask 0x" + Integer.toHexString(f.channelMask) else "index 0x" + Integer.toHexString(f.channelIndexMask)
+        val beh = if (m.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) "BIT_PERFECT" else "DEFAULT"
+        return "${khz(f.sampleRate)} kHz ${encodingName(f.encoding)} ${f.channelCount}ch ($mask) $beh"
+    }
+
+    /** True when the phone offers bit-perfect for this DAC at any rate. */
+    fun anyBitPerfect(am: AudioManager, dev: AudioDeviceInfo): Boolean = Build.VERSION.SDK_INT >= 34 && try {
+        am.getSupportedMixerAttributes(dev).any { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
+    } catch (_: Exception) { false }
+
+    /** Every mode the phone offers for the DAC, for the debug log. */
+    fun mixerReport(am: AudioManager, dev: AudioDeviceInfo?): String {
+        if (dev == null) return "no USB DAC"
+        if (Build.VERSION.SDK_INT < 34) return "Android ${Build.VERSION.SDK_INT}: no mixer attributes API"
+        val all = try { am.getSupportedMixerAttributes(dev) } catch (e: Exception) { return "getSupportedMixerAttributes failed: $e" }
+        return "${dev.productName} offers ${all.size} modes:\n" + all.joinToString("\n") { "  " + mixerText(it) }
+    }
 
     fun dac(am: AudioManager): AudioDeviceInfo? =
         am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
@@ -80,10 +123,14 @@ object UsbAudio {
         }
     }
 
-    /** Integer PCM formats, best first; float is not offered by USB DACs. */
+    /**
+     * PCM formats RetroPlay can write, best first. Float holds a 16- or 24-bit sample exactly, so it is still
+     * bit-perfect; some phones offer their USB modes only as float.
+     */
     private val ENC_ORDER = listOf(
         AudioFormat.ENCODING_PCM_24BIT_PACKED,
         AudioFormat.ENCODING_PCM_32BIT,
+        AudioFormat.ENCODING_PCM_FLOAT,
         AudioFormat.ENCODING_PCM_16BIT,
     )
 
@@ -96,18 +143,27 @@ object UsbAudio {
     fun pickMixer(am: AudioManager, dev: AudioDeviceInfo, tf: TrackFormat, bitPerfect: Boolean): AudioMixerAttributes? {
         val want = if (bitPerfect) AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT else AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT
         val all = try { am.getSupportedMixerAttributes(dev) } catch (e: Exception) { emptyList() }
+        // stereo = 2 channels, whether the phone describes it as a position mask (L+R) or as a channel index mask
         val ok = all.filter {
             it.mixerBehavior == want && it.format.sampleRate == tf.rate &&
-                it.format.channelMask == AudioFormat.CHANNEL_OUT_STEREO && it.format.encoding in ENC_ORDER
+                it.format.channelCount == 2 && it.format.encoding in ENC_ORDER
         }
-        return ENC_ORDER.firstNotNullOfOrNull { e -> ok.firstOrNull { it.format.encoding == e } }
+        val pick = ENC_ORDER.firstNotNullOfOrNull { e ->
+            ok.firstOrNull { it.format.encoding == e && it.format.channelMask != 0 } ?: ok.firstOrNull { it.format.encoding == e }
+        }
+        if (pick == null) {
+            val sameRate = all.filter { it.mixerBehavior == want && it.format.sampleRate == tf.rate }
+            note("no ${if (bitPerfect) "bit-perfect" else "default"} mode for ${tf.rate} Hz; offered at that rate: " +
+                (sameRate.joinToString("; ") { mixerText(it) }.ifEmpty { "none" }))
+        }
+        return pick
     }
 
     @RequiresApi(34)
     fun apply(am: AudioManager, attrs: AudioAttributes, dev: AudioDeviceInfo, mixer: AudioMixerAttributes): Boolean = try {
         am.setPreferredMixerAttributes(attrs, dev, mixer)
     } catch (e: Exception) {
-        Log.w(TAG, "setPreferredMixerAttributes failed", e)
+        note("setPreferredMixerAttributes failed for ${mixerText(mixer)}", e)
         false
     }
 
@@ -129,6 +185,7 @@ object UsbAudio {
             } catch (_: Exception) { emptyList() }
             if (bp.isEmpty()) sb.append("\n\nBit-perfect: this phone does not offer it for this DAC. \"Original sample rate\" still works.")
             else sb.append("\n\nBit-perfect: available at ").append(bp.map { it.format.sampleRate }.distinct().sorted().joinToString(", ") { khz(it) }).append(" kHz")
+                .append(" (").append(bp.map { encodingName(it.format.encoding) }.distinct().joinToString(", ")).append(")")
         } else sb.append("\n\nUSB modes need Android 14 or newer.")
         return sb.toString()
     }

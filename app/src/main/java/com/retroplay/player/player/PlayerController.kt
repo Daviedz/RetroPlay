@@ -306,19 +306,20 @@ class PlayerController(private val app: Application) {
         if (mixer == null || !UsbAudio.apply(audioManager, engine.attributes, dac, mixer)) {
             clearRoute()
             setStatus("USB DAC, resampled ($khz kHz not offered)")
-            android.util.Log.i(UsbAudio.TAG, "no DAC mode for ${tf.rate} Hz ${tf.bits}-bit ${tf.mime}")
+            UsbAudio.note("no DAC mode for ${tf.rate} Hz ${tf.bits}-bit ${tf.mime}")
             safeLoad(t) { engine.load(t.uri, dac) }
             return
         }
-        val r = UsbRoute(dac, bp, mixer.format.sampleRate, mixer.format.encoding)
+        val r = UsbRoute(dac, bp, mixer.format)
         route = r
         val src = if (tf.bits > 0) "${tf.bits}-bit" else tf.mime.substringAfter('/')
         setStatus(
             if (bp) "Bit-perfect $khz kHz / $src (DAC ${r.bitsLabel})"
-            else "USB DAC $khz kHz original rate" + if (wantBp) " (bit-perfect not offered)" else ""
+            else "USB DAC $khz kHz original rate" + if (!wantBp) "" else if (UsbAudio.anyBitPerfect(audioManager, dac))
+                " (no bit-perfect at $khz kHz)" else " (phone offers no bit-perfect for this DAC)"
         )
-        android.util.Log.i(UsbAudio.TAG, "route: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} enc ${r.encoding} bitPerfect=$bp")
-        safeLoad(t) { if (bp) engine.loadBitPerfect(t.uri, dac, r.rate, r.encoding) else engine.load(t.uri, dac) }
+        UsbAudio.note("route: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} ${UsbAudio.mixerText(mixer)}")
+        safeLoad(t) { if (bp) engine.loadBitPerfect(t.uri, dac, r.format) else engine.load(t.uri, dac) }
     }
 
     private fun clearRoute() {
@@ -982,7 +983,9 @@ class PlayerController(private val app: Application) {
                             .inputStream.bufferedReader().readText()
                     } catch (e: Throwable) { "logcat failed: $e" }
                     val ver = app.packageManager.getPackageInfo(app.packageName, 0).versionName
-                    out.writeText("RetroPlay $ver" + NL + WidgetUpdater.diag(app, this@PlayerController) + NL + NL + text)
+                    val audio = "Audio output: $outputMode / $outputStatus" + NL + UsbAudio.mixerReport(audioManager, UsbAudio.dac(audioManager)) +
+                        NL + "Audio log:" + NL + UsbAudio.dump()
+                    out.writeText("RetroPlay $ver" + NL + WidgetUpdater.diag(app, this@PlayerController) + NL + NL + audio + NL + NL + text)
                     out
                 }
             }

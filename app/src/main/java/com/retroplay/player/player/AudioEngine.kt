@@ -72,14 +72,14 @@ class AudioEngine(private val ctx: Context) {
     }
 
     /** Bit-perfect playback to a USB DAC that was switched to [rate] / [encoding] (see UsbAudio). */
-    fun loadBitPerfect(uri: Uri, device: AudioDeviceInfo, rate: Int, encoding: Int) {
+    fun loadBitPerfect(uri: Uri, device: AudioDeviceInfo, format: android.media.AudioFormat) {
         releasePcm()
         prepared = false
         try { player?.reset() } catch (_: Exception) {}
         setVisualizer(false)
         eq?.let { try { it.enabled = false } catch (_: Exception) {} }
         val e = PcmEngine(
-            ctx, attributes, uri, device, rate, encoding,
+            ctx, attributes, uri, device, format,
             onPrepared = { prepared = true; onPrepared?.invoke() },
             onCompletion = { onCompletion?.invoke() },
             onError = { msg -> prepared = false; onError?.invoke(msg) },

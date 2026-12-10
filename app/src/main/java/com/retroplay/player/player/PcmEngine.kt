@@ -11,7 +11,6 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicLong
@@ -34,8 +33,7 @@ class PcmEngine(
     private val attrs: AudioAttributes,
     private val uri: Uri,
     private val device: AudioDeviceInfo,
-    private val outRate: Int,
-    private val outEncoding: Int,
+    private val outFormat: AudioFormat,        // the DAC mode exactly as offered (rate, encoding, channel mask)
     private val onPrepared: () -> Unit,
     private val onCompletion: () -> Unit,
     private val onError: (String) -> Unit,
@@ -54,10 +52,12 @@ class PcmEngine(
     @Volatile var durationMs = 0L; private set
     @Volatile var prepared = false; private set
 
+    private val outRate = outFormat.sampleRate
+    private val outEncoding = outFormat.encoding
     private val outBytes = when (outEncoding) {
         AudioFormat.ENCODING_PCM_16BIT -> 2
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
-        else -> 4                               // PCM_32BIT
+        else -> 4                               // PCM_32BIT, PCM_FLOAT
     }
 
     val positionMs: Long
@@ -103,7 +103,7 @@ class PcmEngine(
         try {
             open()
         } catch (e: Throwable) {
-            Log.w(UsbAudio.TAG, "bit-perfect open failed", e)
+            UsbAudio.note("bit-perfect open failed", e)
             if (!quit) main.post { onError("Bit-perfect: can't open (${e.message ?: e.javaClass.simpleName})") }
             return
         }
@@ -112,7 +112,7 @@ class PcmEngine(
         try {
             loop()
         } catch (e: Throwable) {
-            Log.w(UsbAudio.TAG, "bit-perfect playback failed", e)
+            UsbAudio.note("bit-perfect playback failed", e)
             if (!quit) main.post { onError("Bit-perfect playback error") }
         }
     }
@@ -138,7 +138,8 @@ class PcmEngine(
         c.start()
         inFormatFloat = c.outputFormat.let { it.containsKey(MediaFormat.KEY_PCM_ENCODING) && it.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT }
 
-        val af = AudioFormat.Builder().setEncoding(outEncoding).setSampleRate(outRate).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
+        // the track must match the DAC mode exactly (including how its 2 channels are described) to be bit-perfect
+        val af = outFormat
         val min = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_STEREO, outEncoding).coerceAtLeast(4096)
         val t = AudioTrack.Builder()
             .setAudioAttributes(attrs)
@@ -149,7 +150,7 @@ class PcmEngine(
         if (t.state != AudioTrack.STATE_INITIALIZED) { t.release(); error("DAC refused ${outRate} Hz") }
         t.setPreferredDevice(device)
         track = t
-        Log.i(UsbAudio.TAG, "bit-perfect open: ${outRate} Hz enc $outEncoding, decoder ${if (inFormatFloat) "float" else "16-bit"}, ch $inChannels")
+        UsbAudio.note("bit-perfect open: ${outRate} Hz ${UsbAudio.encodingName(outEncoding)}, decoder ${if (inFormatFloat) "float" else "16-bit"}, ch $inChannels")
     }
 
     private var outBuf: ByteBuffer = ByteBuffer.allocateDirect(65536).order(ByteOrder.LITTLE_ENDIAN)
@@ -218,7 +219,7 @@ class PcmEngine(
                     inFormatFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
                     if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) inChannels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE) && f.getInteger(MediaFormat.KEY_SAMPLE_RATE) != outRate)
-                        Log.w(UsbAudio.TAG, "decoder rate ${f.getInteger(MediaFormat.KEY_SAMPLE_RATE)} != DAC $outRate")
+                        UsbAudio.note("decoder rate ${f.getInteger(MediaFormat.KEY_SAMPLE_RATE)} != DAC $outRate")
                 }
             }
         }
@@ -272,6 +273,7 @@ class PcmEngine(
         when (outEncoding) {
             AudioFormat.ENCODING_PCM_16BIT -> o.putShort(s.toShort())
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> put24(o, s shl 8)
+            AudioFormat.ENCODING_PCM_FLOAT -> o.putFloat(s / 32768f)
             else -> o.putInt(s shl 16)
         }
     }
@@ -281,6 +283,7 @@ class PcmEngine(
         when (outEncoding) {
             AudioFormat.ENCODING_PCM_16BIT -> o.putShort((x * 32768.0).roundToInt().coerceIn(-32768, 32767).toShort())
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> put24(o, (x * 8388608.0).roundToInt().coerceIn(-8388608, 8388607))
+            AudioFormat.ENCODING_PCM_FLOAT -> o.putFloat(x.toFloat())
             else -> o.putInt((x * 2147483648.0).roundToLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt())
         }
     }

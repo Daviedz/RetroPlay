@@ -88,6 +88,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.11.2**: USB DAC modes are matched however the phone describes them (channel index masks, 32-bit float); the status says whether the phone offers bit-perfect at all; Share debug log includes the DAC's modes and RetroPlay's own audio log.
 - **1.11.1**: file format shown on the main window (FLAC, MP3, AAC, ALAC, WAV …).
 - **1.11.0**: USB DAC output modes (original sample rate and bit-perfect, Android 14+); parametric equalizer with a GEQ / PEQ switch; the equalizer now uses a 32-band DynamicsProcessing curve on Android 9+.
 - **1.9.15**: Graphite seek and balance bars and spectrum peaks in silver.
