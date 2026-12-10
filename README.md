@@ -21,6 +21,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
   - **Normal (Android mixer)**: the usual Android output.
   - **USB DAC: original sample rate**: the DAC is switched to each song's own sample rate, so Android doesn't resample it. Volume, balance and the equalizer still work.
   - **USB DAC: bit-perfect**: the song's samples reach the DAC unchanged (no resampling, mixing, volume or effects). Needs Android 14 or newer, and a phone that offers bit-perfect for that DAC. The equalizer and balance are off in this mode and loudness is set on the DAC, so start with its volume low. The visualizer still works.
+  - **Plug-in detection**: plugging the DAC in switches the song that's playing to it at once, at the same spot; unplugging pauses the music so it doesn't carry on out loud from the phone speaker. With "Use the USB DAC when plugged in" (on by default), a DAC plugged in while the output is Normal switches it to the last USB mode you used.
   - USB modes need Android 14 or newer. Internet radio always uses the normal output.
 - **Song search** (playlist MISC → Search…): find songs on the phone by title or by artist, then play the results or add them to the playlist.
 - **Lyrics**: the LYRICS button on the album art window (or View → Lyrics) shows the current song's lyrics full screen. They come from the free lrclib.net database; synced lyrics scroll along with the music.
@@ -88,6 +89,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.11.3**: USB DAC plug-in detection: plugging in switches to the DAC at once, unplugging pauses; optional automatic switch from Normal to the last USB mode.
 - **1.11.2**: USB DAC modes are matched however the phone describes them (channel index masks, 32-bit float); the status says whether the phone offers bit-perfect at all; Share debug log includes the DAC's modes and RetroPlay's own audio log.
 - **1.11.1**: file format shown on the main window (FLAC, MP3, AAC, ALAC, WAV …).
 - **1.11.0**: USB DAC output modes (original sample rate and bit-perfect, Android 14+); parametric equalizer with a GEQ / PEQ switch; the equalizer now uses a 32-band DynamicsProcessing curve on Android 9+.

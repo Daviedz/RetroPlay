@@ -41,6 +41,7 @@ fun optionsMenu(c: PlayerController) = skinMenu(c) + listOf(
 ) + OutputMode.entries.map { m ->
     MenuItem("  ${m.label}", checked = c.outputMode == m) { c.chooseOutputMode(m) }
 } + listOf(
+    MenuItem("  Use the USB DAC when plugged in", checked = c.dacAuto) { c.toggleDacAuto() },
     MenuItem("Check for updates…") { c.checkForUpdate() },
     MenuItem("Share debug log…") { c.shareDebugLog() },
 ) + listOf("Small", "Medium").mapIndexed { i, name ->
@@ -113,4 +114,4 @@ const val HELP_TEXT = """• Tap a playlist row to select it, double-tap to play
 • Home-screen widget: tap its ≡ to switch between Small and Medium (also in Options). Resize the widget by long-pressing it.
 • Switch skins from the ≡ menu (Classic) or Options (Chrome 2K).
 • Equalizer: GEQ / PEQ switches between the 10-band graphic EQ and the parametric EQ. Parametric: drag a numbered point on the graph (sideways = frequency, up/down = gain), pick a band with 1–6, set its type (peak, shelves, cuts) and its Q (width: higher = narrower).
-• USB DAC: Options → Audio output. "Original sample rate" switches the DAC to each song's own rate (no resampling). "Bit-perfect" sends the samples unchanged (Android 14+, if the phone offers it for your DAC): the equalizer and balance are off then, and loudness is set on the DAC, so start low."""
+• USB DAC: plug it in and RetroPlay switches to it at once (with "Use the USB DAC when plugged in" on, Normal changes to the last USB mode you used); unplugging pauses the music. Options → Audio output. "Original sample rate" switches the DAC to each song's own rate (no resampling). "Bit-perfect" sends the samples unchanged (Android 14+, if the phone offers it for your DAC): the equalizer and balance are off then, and loudness is set on the DAC, so start low."""

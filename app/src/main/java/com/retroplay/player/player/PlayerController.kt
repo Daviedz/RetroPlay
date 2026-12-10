@@ -91,6 +91,10 @@ class PlayerController(private val app: Application) {
     // ---- audio output (USB DAC, bit-perfect; 2026-12-10)
     var outputMode by mutableStateOf(OutputMode.NORMAL); private set
     var dacName by mutableStateOf<String?>(null); private set
+    /** Plugging in a USB DAC switches Normal to the last USB mode used (Options → Audio output). */
+    var dacAuto by mutableStateOf(true); private set
+    private var lastUsbMode = OutputMode.NATIVE_RATE
+    private var dacId = -1
     /** What the current track is using, e.g. "Bit-perfect 96 kHz / 24-bit". */
     var outputStatus by mutableStateOf("Normal"); private set
     /** Text for the Audio output dialog (null = closed). */
@@ -223,15 +227,12 @@ class PlayerController(private val app: Application) {
         )
         applyVolume()
         pollSystemVolume()
-        refreshDac()
+        refreshDac(atStart = true)
         audioManager.registerAudioDeviceCallback(object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { refreshDac() }
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
                 val r = route
-                if (r != null && removed?.any { it.id == r.device.id } == true) {
-                    route = null
-                    outputStatus = "Normal (DAC unplugged)"
-                }
+                if (r != null && removed?.any { it.id == r.device.id } == true) route = null   // device gone: nothing to clear
                 refreshDac()
             }
         }, Handler(Looper.getMainLooper()))
@@ -332,24 +333,63 @@ class PlayerController(private val app: Application) {
         outputStatus = s
     }
 
-    private fun refreshDac() {
-        dacName = UsbAudio.dac(audioManager)?.let { it.productName?.toString()?.ifBlank { null } ?: "USB audio" }
+    /**
+     * Called at start-up and whenever audio devices come or go. A USB DAC being plugged in or out is acted on at
+     * once: the song that is loaded is reloaded at the same spot, so the DAC mode (or the phone speaker) is used
+     * without waiting for the next song.
+     */
+    private fun refreshDac(atStart: Boolean = false) {
+        val d = UsbAudio.dac(audioManager)
+        dacName = d?.let { it.productName?.toString()?.ifBlank { null } ?: "USB audio" }
+        val id = d?.id ?: -1
+        if (id == dacId) return
+        val had = dacId != -1
+        dacId = id
+        if (d != null) {
+            UsbAudio.note("DAC connected: $dacName")
+            if (dacAuto && outputMode == OutputMode.NORMAL && UsbAudio.supported) {
+                outputMode = lastUsbMode
+                save()
+            }
+            if (atStart) return
+            val reloaded = outputMode != OutputMode.NORMAL && reloadHere()
+            if (!reloaded) toast(
+                if (outputMode == OutputMode.NORMAL) "USB DAC connected: $dacName (Options → Audio output for USB modes)"
+                else "USB DAC connected: $dacName · ${outputMode.label}"
+            )
+        } else if (had && !atStart) {
+            UsbAudio.note("DAC unplugged")
+            if (playState == PlayState.PLAYING) pause()           // never carry on out loud on the phone speaker
+            if (!reloadHere()) { if (outputMode != OutputMode.NORMAL) outputStatus = "Normal (no USB DAC)" }
+            toast("USB DAC unplugged")
+        }
+    }
+
+    /** Reloads the loaded song at the same position (keeps playing if it was playing). False if nothing to reload. */
+    private fun reloadHere(): Boolean {
+        val t = currentTrack
+        if (t == null || t.isStream || loadedIndex != current || !engine.prepared) return false
+        resumeAtMs = engine.position.toLong()
+        playWhenReady = playState == PlayState.PLAYING
+        if (playState == PlayState.PLAYING) engine.pause()
+        loadCurrent()
+        return true
+    }
+
+    fun toggleDacAuto() {
+        dacAuto = !dacAuto
+        save()
     }
 
     /** Options → Audio output. Reloads the playing track at the same spot so the change is heard at once. */
     fun chooseOutputMode(m: OutputMode) {
         if (m == outputMode) return
         outputMode = m
+        if (m != OutputMode.NORMAL) lastUsbMode = m
         if (m == OutputMode.NORMAL) clearRoute()
         save()
         if (m != OutputMode.NORMAL) showAudioInfo()
-        val t = currentTrack
-        if (t != null && !t.isStream && loadedIndex == current && engine.prepared) {
-            resumeAtMs = engine.position.toLong()
-            playWhenReady = playState == PlayState.PLAYING
-            if (playState == PlayState.PLAYING) engine.pause()
-            loadCurrent()
-        } else if (m == OutputMode.NORMAL) outputStatus = "Normal"
+        if (!reloadHere() && m == OutputMode.NORMAL) outputStatus = "Normal"
     }
 
     fun showAudioInfo() {
@@ -1032,6 +1072,8 @@ class PlayerController(private val app: Application) {
             .putBoolean("showPl", showPl)
             .putBoolean("remaining", showRemaining)
             .putString("outMode", outputMode.name)
+            .putString("lastUsb", lastUsbMode.name)
+            .putBoolean("dacAuto", dacAuto)
             .putString("eqMode", eqMode.name)
             .putString("peq", ParamEq.toJson(peq))
             .putFloat("peqPre", peqPreamp)
@@ -1081,6 +1123,9 @@ class PlayerController(private val app: Application) {
             ParamEq.fromJson(prefs.getString("peq", null))?.let { peq.clear(); peq.addAll(it) }
             peqPreamp = prefs.getFloat("peqPre", 0f)
             outputMode = runCatching { OutputMode.valueOf(prefs.getString("outMode", "NORMAL")!!) }.getOrDefault(OutputMode.NORMAL)
+            lastUsbMode = runCatching { OutputMode.valueOf(prefs.getString("lastUsb", "")!!) }.getOrNull()
+                ?.takeIf { it != OutputMode.NORMAL } ?: outputMode.takeIf { it != OutputMode.NORMAL } ?: OutputMode.NATIVE_RATE
+            dacAuto = prefs.getBoolean("dacAuto", true)
             widgetLcd = prefs.getInt("widgetLcd", 1).coerceIn(0, 1)
             current = prefs.getInt("current", if (playlist.isEmpty()) -1 else 0)
                 .coerceIn(-1, playlist.lastIndex)
