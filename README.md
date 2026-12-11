@@ -12,7 +12,7 @@ All skins are original artwork drawn in code. They borrow the style of the era b
 <p>
   <img src="screenshots/retroplay-main.jpg" alt="RetroPlay in portrait: main window, album art, equalizer and playlist stacked (Classic Pixel skin)" height="420">
   &nbsp;
-  <img src="screenshots/retroplay-landscape.jpg" alt="RetroPlay in landscape, full screen: main window and playlist on the left, equalizer and album art on the right" height="420">
+  <img src="screenshots/retroplay-landscape.jpg" alt="RetroPlay in landscape, full screen (Classic Pixel skin): main window and playlist on the left, equalizer and album art on the right" height="420">
 </p>
 
 Portrait (left) and landscape full screen (right).
