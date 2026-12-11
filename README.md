@@ -8,11 +8,23 @@ An Android music player with a classic late-90s desktop-player layout, written i
 
 All skins are original artwork drawn in code. They borrow the style of the era but contain no copied skin graphics or logos.
 
+## Screenshots
+<p>
+  <img src="screenshots/retroplay-main.jpg" alt="RetroPlay in portrait: main window, album art, equalizer and playlist stacked (Classic Pixel skin)" height="420">
+  &nbsp;
+  <img src="screenshots/retroplay-landscape.jpg" alt="RetroPlay in landscape, full screen: main window and playlist on the left, equalizer and album art on the right" height="420">
+</p>
+
+Portrait (left) and landscape full screen (right).
+
 ## Download
 Get the latest signed APK from the [Releases page](https://github.com/Daviedz/RetroPlay/releases/latest). Once it's installed, RetroPlay tells you about new versions and can install them itself (see **Updates** below).
 
 ## Features
 - **Main window**: time display (tap it to switch between elapsed and remaining; it blinks while paused), a scrolling title, kbps / kHz / mono-stereo readouts, the file format (FLAC, MP3, AAC, ALAC, WAV, AIFF, OGG, OPUS …), a spectrum or oscilloscope visualizer (tap it to change mode), volume, balance, seek bar, Prev / Play / Pause / Stop / Next / Eject, Shuffle and Repeat.
+- **Landscape and tablets**: turn the phone or tablet sideways and the windows sit side by side: the main window with the playlist under it on the left, the equalizer with a large album cover under it on the right. Works in all three skins; portrait keeps the stacked windows.
+- **Full screen** (Options → Full screen: Off / In landscape / Always): hides the status and navigation bars so the player fills the screen. Swipe from the edge to see them for a moment. In landscape the windows also use the strip beside the camera hole.
+- **Default music player**: RetroPlay can be set as the phone's default music app, and audio files from a file manager, downloads or chat apps can be opened with it. The file is added to the playlist and plays at once.
 - **Equalizer**: the GEQ / PEQ button switches between two equalizers. Both have a preamp, an on/off switch, a curve preview and their own presets, and RESET and PRESETS act on the one shown.
   - **Graphic (GEQ)**: 10 sliders (60 Hz–16 kHz) and 11 presets.
   - **Parametric (PEQ)**: 6 bands on a frequency graph. Drag a numbered point (sideways = frequency, up / down = gain), or pick a band with 1–6 and set its frequency, gain and Q (width: higher = narrower). Each band can be a peak, low shelf, high shelf, low cut or high cut, or switched off. 8 presets (bass / treble shelves, V-shape, warm, vocal presence, de-harsh, rumble cut).
