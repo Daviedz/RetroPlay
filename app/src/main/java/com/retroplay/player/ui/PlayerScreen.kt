@@ -1,13 +1,22 @@
 package com.retroplay.player.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -40,23 +50,55 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
     MaterialTheme {
         CompositionLocalProvider(LocalSkin provides skin, LocalActions provides a) {
             SkinLocals {
+                // Landscape full screen: use the whole screen, the camera-hole strip too (the hole is a small dot
+                // at the edge). Otherwise keep clear of the bars and the camera hole as before.
+                val conf = LocalConfiguration.current
+                val landscape = conf.screenWidthDp > conf.screenHeightDp
+                val edgeToEdge = landscape && c.fullScreen >= 1
+                val insets = if (edgeToEdge) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
+                else Modifier.safeDrawingPadding()
                 BoxWithConstraints(
-                    Modifier.fillMaxSize().background(skin.desktop).safeDrawingPadding(),
+                    Modifier.fillMaxSize().background(skin.desktop).then(insets),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     val viewport = maxHeight - 20.dp // minus the 10.dp padding top and bottom
-                    Column(
-                        Modifier
-                            .widthIn(max = 560.dp)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp),
-                    ) {
-                        WindowStack(viewport = viewport, minFill = 190.dp, gap = 8.dp) {
-                            if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c)
-                            if (c.showArt) ArtWindow(c)
-                            if (c.showEq) EqWindow(c)
-                            if (c.showPl) Box(Modifier.layoutId(FILL)) { PlaylistWindow(c, Modifier.fillMaxSize()) }
+                    // Landscape (phone on its side or tablet): two columns. Left = main window with the playlist
+                    // under it, right = equalizer with the album art under it. Each column scrolls on its own
+                    // when the screen is too short.
+                    val sideBySide = maxWidth > maxHeight && maxWidth >= 560.dp && (c.showEq || c.showArt)
+                    if (sideBySide) {
+                        val colW = minOf(560.dp, (maxWidth - 30.dp) / 2)
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Column(Modifier.width(colW).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+                                WindowStack(viewport = viewport, minFill = 150.dp, gap = 8.dp) {
+                                    if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c)
+                                    if (c.showPl) Box(Modifier.layoutId(FILL)) { PlaylistWindow(c, Modifier.fillMaxSize()) }
+                                }
+                            }
+                            Column(Modifier.width(colW).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+                                WindowStack(viewport = viewport, minFill = 170.dp, gap = 8.dp) {
+                                    if (c.showEq) EqWindow(c)
+                                    if (c.showArt) Box(Modifier.layoutId(FILL)) { ArtWindow(c, Modifier.fillMaxSize(), fill = true) }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .widthIn(max = 560.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp),
+                        ) {
+                            WindowStack(viewport = viewport, minFill = 190.dp, gap = 8.dp) {
+                                if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c)
+                                if (c.showArt) ArtWindow(c)
+                                if (c.showEq) EqWindow(c)
+                                if (c.showPl) Box(Modifier.layoutId(FILL)) { PlaylistWindow(c, Modifier.fillMaxSize()) }
+                            }
                         }
                     }
                 }

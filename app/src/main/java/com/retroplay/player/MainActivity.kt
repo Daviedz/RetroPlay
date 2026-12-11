@@ -15,7 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.retroplay.player.player.LibTab
 import com.retroplay.player.player.PlayerController
 import com.retroplay.player.ui.PlayerScreen
@@ -75,6 +79,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             LaunchedEffect(controller.showOnLock) { showOverLockScreen(controller.showOnLock) }
+            val conf = LocalConfiguration.current
+            val landscape = conf.screenWidthDp > conf.screenHeightDp
+            val hideBars = when (controller.fullScreen) { 0 -> false; 1 -> landscape; else -> true }
+            LaunchedEffect(hideBars) { setFullScreen(hideBars) }
             PlayerScreen(controller, actions)
         }
         handleOpen(intent)
@@ -103,6 +111,23 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        }
+    }
+
+    /** Full screen: hides the status and navigation bars; a swipe from the edge shows them for a moment. */
+    private fun setFullScreen(on: Boolean) {
+        val ctl = WindowCompat.getInsetsController(window, window.decorView)
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Allow drawing beside the camera hole (the app decides where to keep clear of it)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (on) {
+            ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctl.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            ctl.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 

@@ -141,6 +141,9 @@ class PlayerController(private val app: Application) {
     /** Show the player over the lock screen (MainActivity reads this). */
     var showOnLock by mutableStateOf(true)
 
+    /** Hide the status and navigation bars: 0 = never, 1 = in landscape, 2 = always. */
+    var fullScreen by mutableStateOf(1)
+
     /** Home-screen widget display: 0 = Small (no EQ/PL/ART/ML row), 1 = Medium. */
     var widgetLcd by mutableIntStateOf(1)
 
@@ -1057,6 +1060,7 @@ class PlayerController(private val app: Application) {
             .putString("favs", favs.toString())
             .putBoolean("showArt", showArt)
             .putBoolean("showOnLock", showOnLock)
+            .putInt("fullScreen", fullScreen)
             .putInt("widgetLcd", widgetLcd)
             .putInt("current", current)
             .putFloat("volume", volume)
@@ -1119,6 +1123,7 @@ class PlayerController(private val app: Application) {
             }
             showArt = prefs.getBoolean("showArt", true)
             showOnLock = prefs.getBoolean("showOnLock", true)
+            fullScreen = prefs.getInt("fullScreen", 1).coerceIn(0, 2)
             eqMode = runCatching { EqMode.valueOf(prefs.getString("eqMode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC)
             ParamEq.fromJson(prefs.getString("peq", null))?.let { peq.clear(); peq.addAll(it) }
             peqPreamp = prefs.getFloat("peqPre", 0f)

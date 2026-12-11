@@ -37,6 +37,12 @@ fun optionsMenu(c: PlayerController) = skinMenu(c) + listOf(
     MenuItem("Repeat", checked = c.repeatOn) { c.toggleRepeat() },
     MenuItem("Show time remaining", checked = c.showRemaining) { c.showRemaining = !c.showRemaining },
     MenuItem("Show player on lock screen", checked = c.showOnLock) { c.showOnLock = !c.showOnLock },
+) + listOf("Off", "In landscape", "Always").mapIndexed { i, name ->
+    MenuItem("Full screen: $name", checked = c.fullScreen == i) {
+        c.fullScreen = i
+        c.save()
+    }
+} + listOf(
     MenuItem("Audio output: ${c.outputStatus}…") { c.showAudioInfo() },
 ) + OutputMode.entries.map { m ->
     MenuItem("  ${m.label}", checked = c.outputMode == m) { c.chooseOutputMode(m) }
