@@ -694,6 +694,19 @@ class PlayerController(private val app: Application) {
         }
     }
 
+    /** A file opened from another app ("Open with", default music player): add it to the playlist and play it now. */
+    fun openExternal(uri: Uri) {
+        mainScope.launch {
+            val t = withContext(Dispatchers.IO) { MediaLibrary.fromDocument(app, uri) }
+            val i = playlist.indexOfFirst { it.uri == t.uri }
+            if (i >= 0) playIndex(i) else {
+                playlist.add(t)
+                save()
+                playIndex(playlist.lastIndex)
+            }
+        }
+    }
+
     fun scanLibrary() {
         mainScope.launch {
             val tracks = withContext(Dispatchers.IO) {

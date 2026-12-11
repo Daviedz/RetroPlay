@@ -85,7 +85,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(hideBars) { setFullScreen(hideBars) }
             PlayerScreen(controller, actions)
         }
-        handleOpen(intent)
+        // A restore after the system closed the app re-delivers the same intent: don't play the file again
+        if (savedInstanceState == null) handleOpen(intent)
         com.retroplay.player.player.Updater.autoCheck(application) // at most once a day, silent
     }
 
@@ -95,6 +96,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleOpen(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { controller.openExternal(it) }
+            intent.data = null
+            return
+        }
         when (intent?.getStringExtra(EXTRA_OPEN)) {
             "files" -> openDocs.launch(arrayOf("audio/*"))
             "library" -> controller.libraryTab = LibTab.ALBUMS

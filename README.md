@@ -89,6 +89,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.12.3**: RetroPlay can be set as the default music player, and audio files can be opened with it ("Open with RetroPlay" plays the file at once).
 - **1.12.2**: Landscape full screen also uses the strip beside the camera hole, so the windows fill the whole screen.
 - **1.12.1**: Full screen (Options > Full screen: Off / In landscape / Always) hides the status and navigation bars; swipe from the edge to see them for a moment.
 - **1.12.0**: Landscape layout for phones and tablets: main window with the playlist under it on the left, equalizer with a big album cover under it on the right (all three skins).
