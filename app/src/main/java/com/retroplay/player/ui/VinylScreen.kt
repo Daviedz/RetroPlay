@@ -198,10 +198,10 @@ fun VinylScreen(c: PlayerController) {
     val conf = LocalConfiguration.current
     val landscape = conf.screenWidthDp > conf.screenHeightDp
     val arm = if (landscape) ARM_LANDSCAPE else ARM_PORTRAIT
-    val armDeg by animateFloatAsState(
-        if (playing) arm.start + (arm.end - arm.start) * frac else arm.rest,
-        tween(900), label = "arm",
-    )
+    // Only the swing on / off the record is animated; on the record the arm follows the song position directly
+    // (animating every position change restarted the swing each time and left the arm lagging at the edge)
+    val onRecord by animateFloatAsState(if (playing) 1f else 0f, tween(900), label = "arm")
+    val armDeg = arm.rest + (arm.start + (arm.end - arm.start) * frac - arm.rest) * onRecord
     // Full-screen windows (panels, lyrics, library, search) float over the blurred player
     val covered = panel != VinylPanel.NONE || c.showLyrics || c.libraryTab != null || c.showSearch
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))

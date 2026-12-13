@@ -102,6 +102,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.13.1**: RetroVinyl: the tonearm lands on the outer groove at once when a song starts (it lagged at the record's edge before) and follows the song from there.
 - **1.13.0**: new RetroVinyl skin (turntable, portrait and landscape, full-screen see-through pages, its own widget). Full screen is now Off / On and covers portrait too, the camera strip included, in every skin. The Audio output and Help texts scroll.
 - **1.12.3**: RetroPlay can be set as the default music player, and audio files can be opened with it ("Open with RetroPlay" plays the file at once).
 - **1.12.2**: Landscape full screen also uses the strip beside the camera hole, so the windows fill the whole screen.
