@@ -602,10 +602,18 @@ fun VisDisplay(c: PlayerController, modifier: Modifier = Modifier, segmented: Bo
                     }
                 }
                 if (segmented) {
-                    var y = h - 3 * px
-                    while (y > 0) {
-                        drawRect(s.lcdBottom.copy(alpha = 0.8f), Offset(0f, y), Size(w, px))
-                        y -= 3 * px
+                    // LED-style gaps, only across the bars themselves: with no music the area stays empty
+                    // (full-width lines showed as a dark striped band on the RetroVinyl background)
+                    val gap = s.lcdBottom.copy(alpha = 0.8f)
+                    for (i in 0 until n) {
+                        val bh = bars[i] * h
+                        if (bh <= 0.5f) continue
+                        val x = i * slot
+                        var y = h - 3 * px
+                        while (y > h - bh) {
+                            drawRect(gap, Offset(x, y), Size(bw, px))
+                            y -= 3 * px
+                        }
                     }
                 }
             }

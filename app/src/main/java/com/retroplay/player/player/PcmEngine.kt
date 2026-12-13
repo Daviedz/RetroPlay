@@ -118,6 +118,10 @@ class PcmEngine(
     }
 
     private var inFormatFloat = false
+    /** For the fidelity page: the decoder used and whether it gives float samples. */
+    @Volatile var decoderName: String? = null; private set
+    val decodesFloat: Boolean get() = inFormatFloat
+    val routedDevice: AudioDeviceInfo? get() = try { track?.routedDevice } catch (_: Exception) { null }
     private var inChannels = 2
 
     private fun open() {
@@ -134,6 +138,7 @@ class PcmEngine(
         // ask the decoder for float: holds a 24-bit sample exactly; decoders that can't, give 16-bit
         if (outEncoding != AudioFormat.ENCODING_PCM_16BIT) fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
         val c = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+        decoderName = try { c.name } catch (_: Exception) { null }
         c.configure(fmt, null, null, 0)
         c.start()
         inFormatFloat = c.outputFormat.let { it.containsKey(MediaFormat.KEY_PCM_ENCODING) && it.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT }

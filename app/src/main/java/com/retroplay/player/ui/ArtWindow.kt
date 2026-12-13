@@ -62,6 +62,8 @@ private fun ArtRow(c: PlayerController, side: Dp) {
                 if (t?.isStream == true) t.folder else t?.album ?: "",
                 size = if (big) 14.sp else 12.sp, bold = false, active = false,
             )
+            // fidelity class under the album name (tap: fidelity page)
+            FidelityBadge(c)
             Spacer(Modifier.weight(1f))
             if (big) {
                 // Room for a column of full-width buttons beside a big cover.

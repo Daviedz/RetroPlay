@@ -102,6 +102,11 @@ class PlayerController(private val app: Application) {
     private var route: UsbRoute? = null
     private var resumeAtMs = -1L
 
+    // ---- fidelity badge + page (2026-12-13)
+    var showFidelity by mutableStateOf(false); private set
+    var fidelity by mutableStateOf<FidelityReport?>(null); private set
+    private var fidelityJob: kotlinx.coroutines.Job? = null
+
     // ---- look
     var skin by mutableStateOf(SkinId.CLASSIC); private set
     var visMode by mutableStateOf(VisMode.SPECTRUM); private set
@@ -405,8 +410,45 @@ class PlayerController(private val app: Application) {
         audioInfo = "Now: $outputStatus\n\n$notes\n\n" + UsbAudio.describe(audioManager, dac)
     }
 
+    /** Opens the fidelity page; it is refreshed every 2 s while open (the route can change while it is shown). */
+    fun openFidelity() {
+        showFidelity = true
+        fidelityJob?.cancel()
+        fidelityJob = mainScope.launch {
+            while (isActive && showFidelity) {
+                try { refreshFidelity() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { UsbAudio.note("fidelity report failed", e) }
+                delay(2000)
+            }
+        }
+    }
+
+    fun closeFidelity() {
+        showFidelity = false
+        fidelityJob?.cancel()
+    }
+
+    private suspend fun refreshFidelity() {
+        val t = currentTrack ?: run { fidelity = null; return }
+        val eq = if (!eqOn) null else if (eqMode == EqMode.GRAPHIC) {
+            if (preamp != 0f || bands.any { it != 0f }) "Equalizer (10-band graphic)" else null
+        } else {
+            val n = peq.count { it.on && (it.gain != 0f || !it.type.hasGain) }
+            if (peqPreamp != 0f || n > 0) "Equalizer (parametric, $n filters)" else null
+        }
+        val inp = FidelityInput(
+            track = t, info = info, mode = outputMode, route = route, bitPerfect = engine.bitPerfect,
+            routed = engine.routedDevice, pcmDecoder = engine.pcmDecoder, pcmFloat = engine.pcmFloat,
+            playerFormat = engine.playerFormat(), eq = eq, balance = balance,
+        )
+        fidelity = withContext(Dispatchers.IO) { Fidelity.report(app, audioManager, inp) }
+    }
+
     private fun handlePrepared() {
-        if (currentTrack?.isStream == true) durationMs = 0
+        if (currentTrack?.isStream == true) {
+            durationMs = 0
+            // radio: its format is only known now (badge + format line)
+            engine.playerFormat()?.let { f -> info = Fidelity.streamInfoFrom(f) }
+        }
         else engine.duration.toLong().takeIf { it > 0 }?.let { durationMs = it }
         applyVolume()
         applyEq()

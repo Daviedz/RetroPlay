@@ -45,6 +45,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
   - **Plug-in detection**: plugging the DAC in switches the song that's playing to it at once, at the same spot; unplugging pauses the music so it doesn't carry on out loud from the phone speaker. With "Use the USB DAC when plugged in" (on by default), a DAC plugged in while the output is Normal switches it to the last USB mode you used.
   - USB modes need Android 14 or newer. Internet radio always uses the normal output.
 - **Song search** (playlist MISC → Search…): find songs on the phone by title or by artist, then play the results or add them to the playlist.
+- **Fidelity**: every song gets a badge with its quality class (Hi-Res Lossless above 16-bit or 48 kHz, Lossless, High Quality at 256 kbps or more, Standard, Low, Live stream). It sits under the album name in the Album Art window, or under the seek bar in RetroVinyl. Tap it for the Audio Fidelity page: a score out of 100 for the song and the path it takes (bit-perfect, original rate, resampled, Android mixer, Bluetooth), then Track info, Decoder, Resampler, DSP and Output device. Android does not report everything to apps (its resampler quality, the Bluetooth codec), and the page says so.
 - **Lyrics**: the LYRICS button on the album art window (or View → Lyrics) shows the current song's lyrics full screen. They come from the free lrclib.net database; synced lyrics scroll along with the music.
 - **Playlist**: tap a row to select it and double-tap to play it. The buttons work as follows:
   - ADD picks files or scans the device library.
@@ -110,6 +111,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.14.0**: Fidelity badge for every song (Hi-Res, Lossless, High Quality, Standard, Low, Live stream): under the album name in the Album Art window, under the seek bar in RetroVinyl. Tap it for the Audio Fidelity page: a 0-100 score card plus track info, decoder, resampler, DSP and output device (including the USB DAC's abilities). Internet radio now shows its format too. The empty visualizer no longer shows a striped band.
 - **1.13.1**: RetroVinyl: the tonearm lands on the outer groove at once when a song starts (it lagged at the record's edge before) and follows the song from there.
 - **1.13.0**: new RetroVinyl skin (turntable, portrait and landscape, full-screen see-through pages, its own widget). Full screen is now Off / On and covers portrait too, the camera strip included, in every skin. The Audio output and Help texts scroll.
 - **1.12.3**: RetroPlay can be set as the default music player, and audio files can be opened with it ("Open with RetroPlay" plays the file at once).

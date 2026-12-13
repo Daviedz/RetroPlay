@@ -31,6 +31,18 @@ class AudioEngine(private val ctx: Context) {
     /** The current track goes through the bit-perfect path (no volume / balance / EQ). */
     val bitPerfect: Boolean get() = pcm != null
 
+    /** For the fidelity page: where the audio is going now, and the bit-perfect engine's decoder. */
+    val routedDevice: AudioDeviceInfo?
+        get() = try { pcm?.routedDevice ?: player?.routedDevice } catch (_: Exception) { null }
+    val pcmDecoder: String? get() = pcm?.decoderName
+    val pcmFloat: Boolean? get() = pcm?.decodesFloat
+
+    /** MediaPlayer's audio track format (used for internet radio, whose format is only known once it plays). */
+    fun playerFormat(): android.media.MediaFormat? = try {
+        if (pcm != null || !prepared) null
+        else player?.trackInfo?.firstOrNull { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }?.format
+    } catch (_: Exception) { null }
+
     var prepared = false
         private set
 

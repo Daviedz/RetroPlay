@@ -117,6 +117,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                 SearchDialog(c)
                 AddToPlaylistDialog(c)
                 LyricsOverlay(c)
+                FidelitySheet(c)
             } }
             Updater.available?.let { u ->
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application

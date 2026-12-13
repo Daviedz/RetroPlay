@@ -133,6 +133,9 @@ object MediaLibrary {
         var kbps = 0
         var khz = 0
         var stereo = true
+        var rate = 0
+        var bits = 0
+        var channels = 2
         var container: String? = null
         var codec: String? = null
         val r = MediaMetadataRetriever()
@@ -151,8 +154,10 @@ object MediaLibrary {
                 val f = ex.getTrackFormat(i)
                 if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
                     codec = f.getString(MediaFormat.KEY_MIME)
-                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) khz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE) / 1000
-                    if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) stereo = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) > 1
+                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) { rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); khz = rate / 1000 }
+                    if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) { channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT); stereo = channels > 1 }
+                    if (f.containsKey("bits-per-sample")) bits = f.getInteger("bits-per-sample")
+                    else if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) bits = UsbAudio.encodingBits(f.getInteger(MediaFormat.KEY_PCM_ENCODING))?.takeIf { it != 32 } ?: 0
                     if (kbps == 0 && f.containsKey(MediaFormat.KEY_BIT_RATE)) kbps = f.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
                     break
                 }
@@ -161,7 +166,7 @@ object MediaLibrary {
         } finally {
             ex.release()
         }
-        StreamInfo(kbps, khz, stereo, formatLabel(codec, container, fileName(ctx, uri)))
+        StreamInfo(kbps, khz, stereo, formatLabel(codec, container, fileName(ctx, uri)), rate = rate, bits = bits, channels = channels, mime = codec.orEmpty())
     } catch (_: Exception) {
         null
     }

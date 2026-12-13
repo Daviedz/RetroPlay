@@ -203,7 +203,7 @@ fun VinylScreen(c: PlayerController) {
     val onRecord by animateFloatAsState(if (playing) 1f else 0f, tween(900), label = "arm")
     val armDeg = arm.rest + (arm.start + (arm.end - arm.start) * frac - arm.rest) * onRecord
     // Full-screen windows (panels, lyrics, library, search) float over the blurred player
-    val covered = panel != VinylPanel.NONE || c.showLyrics || c.libraryTab != null || c.showSearch
+    val covered = panel != VinylPanel.NONE || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
     else Modifier.safeDrawingPadding()
 
@@ -248,7 +248,7 @@ fun VinylScreen(c: PlayerController) {
                 val top = safe.calculateTopPadding()
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val bottom = safe.calculateBottomPadding()
-                val restMin = 410.dp
+                val restMin = 416.dp
                 val w = maxWidth.value
                 val r = max(90f, min(w * 0.52f, (maxHeight - bottom - restMin).value / 2.1f - w * 0.03f)).dp
                 val cy = maxWidth * 0.05f + r
@@ -280,7 +280,7 @@ fun VinylScreen(c: PlayerController) {
             }
         }
       }
-      val othersOpen = c.showLyrics || c.libraryTab != null || c.showSearch
+      val othersOpen = c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
       if (panel != VinylPanel.NONE && !othersOpen) SkinOverlay(onDismiss = { panel = VinylPanel.NONE }) {
           VinylPanelHost(c, panel) { panel = VinylPanel.NONE }
       }
@@ -459,9 +459,14 @@ private fun SeekRow(c: PlayerController) {
     Column(Modifier.fillMaxWidth()) {
         SeekBar(c, Modifier.fillMaxWidth().height(22.dp))
         val radio = c.currentTrack?.isStream == true
-        Row(Modifier.fillMaxWidth()) {
-            Text(formatTime(c.positionMs), color = V_DIM, fontSize = 11.sp, modifier = Modifier.weight(1f))
-            if (!radio && c.durationMs > 0) Text("-" + formatTime(c.durationMs - c.positionMs), color = V_DIM, fontSize = 11.sp)
+        // times at the ends, the fidelity badge in the middle (tap: fidelity page)
+        Box(Modifier.fillMaxWidth()) {
+            Text(formatTime(c.positionMs), color = V_DIM, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart))
+            if (!radio && c.durationMs > 0) Text(
+                "-" + formatTime(c.durationMs - c.positionMs), color = V_DIM, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            FidelityBadge(c, Modifier.align(Alignment.Center).padding(horizontal = 46.dp), detail = true)
         }
     }
 }

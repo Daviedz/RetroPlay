@@ -38,7 +38,11 @@ data class Folder(val path: String, val tracks: List<Track>) {
 }
 
 /** Shown on the main window: bit rate, sample rate, mono/stereo and the file format ("FLAC", "MP3", "AAC" ...). */
-data class StreamInfo(val kbps: Int, val khz: Int, val stereo: Boolean, val format: String = "")
+data class StreamInfo(
+    val kbps: Int, val khz: Int, val stereo: Boolean, val format: String = "",
+    // exact values for the fidelity badge and page (2026-12-13): rate in Hz, bits = 0 when the file does not say
+    val rate: Int = 0, val bits: Int = 0, val channels: Int = 2, val mime: String = "",
+)
 
 enum class PlayState { STOPPED, PLAYING, PAUSED }
 
