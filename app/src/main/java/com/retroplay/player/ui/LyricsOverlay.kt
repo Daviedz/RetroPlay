@@ -31,9 +31,9 @@ fun LyricsOverlay(c: PlayerController) {
     if (!c.showLyrics) return
     val s = LocalSkin.current
     val close = { c.closeLyrics() }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    SkinOverlay(onDismiss = close) {
         SkinLocals {
-            Box(Modifier.fillMaxSize().background(s.desktop).padding(10.dp)) {
+            Box(Modifier.fillMaxSize()) {
                 SkinWindow("LYRICS", Modifier.fillMaxSize(), onClose = close, fill = true) {
                     Spacer(Modifier.height(8.dp))
                     Text(

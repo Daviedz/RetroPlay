@@ -39,11 +39,13 @@ data class Skin(
     val lcdFont: FontFamily, val uiFont: FontFamily, val listFont: FontFamily,
 ) {
     /** Square, bevelled window family (Classic Pixel and Graphite share its layout and drawing code). */
-    val isClassic: Boolean get() = id != SkinId.MODERN
+    val isClassic: Boolean get() = id == SkinId.CLASSIC || id == SkinId.GRAPHITE
+    /** RetroVinyl: full-screen turntable layout (VinylScreen) instead of the stacked windows. */
+    val isVinyl: Boolean get() = id == SkinId.VINYL
     /** Classic Pixel only: the green-orange-red volume bar. Other skins use [volumeFill]. */
     val rainbowVolume: Boolean get() = id == SkinId.CLASSIC
     /** Graphite: seek and balance bars use the volume bar's single colour instead of the green-yellow-orange seek and green/red balance. */
-    val monoBars: Boolean get() = id == SkinId.GRAPHITE
+    val monoBars: Boolean get() = id == SkinId.GRAPHITE || id == SkinId.VINYL
     val faceBrush: Brush get() = Brush.verticalGradient(listOf(faceTop, faceBottom))
     val lcdBrush: Brush get() = Brush.verticalGradient(listOf(lcdTop, lcdBottom))
 }
@@ -130,10 +132,42 @@ val GraphiteSkin = Skin(
     lcdFont = FontFamily.Monospace, uiFont = FontFamily.SansSerif, listFont = FontFamily.SansSerif,
 )
 
+/**
+ * RetroVinyl: a turntable on a deep navy background with the album cover faintly behind it. Windows and buttons are
+ * see-through glass (white at low alpha), sliders and spectrum light blue, one warm gold accent for what is switched on.
+ * The main screen is VinylScreen; the EQ, playlist, library and menus use these colours through the shared windows.
+ */
+val VinylSkin = Skin(
+    id = SkinId.VINYL,
+    desktop = Color(0xFF16233F),
+    faceTop = Color(0xEB24385F), faceBottom = Color(0xEB121F3A),
+    edgeLight = Color(0x66FFFFFF), edgeDark = Color(0x59FFFFFF),
+    titleTop = Color(0x33FFFFFF), titleBottom = Color(0x12FFFFFF),
+    titleText = Color(0xFFF0F4FC), titleStripe = Color(0x66A8C8FF),
+    lcdTop = Color(0x99101A30), lcdBottom = Color(0x990A1224),
+    lcdText = Color(0xFFE8F0FF), lcdDim = Color(0xFF4A5E86), lcdLabel = Color(0xFFA0B2D2),
+    btnTop = Color(0x38FFFFFF), btnBottom = Color(0x1AFFFFFF), btnText = Color(0xFFF0F4FC),
+    btnPressedTop = Color(0x66FFFFFF), btnPressedBottom = Color(0x40FFFFFF),
+    ledOn = Color(0xFFFFB040), ledOff = Color(0x40FFFFFF), activeGlyph = Color(0xFFFFB040),
+    volumeFill = Color(0xFFCDE4FF), balanceFill = Color(0xFFCDE4FF), seekFill = Color(0xFFCDE4FF),
+    groove = Color(0x40FFFFFF),
+    thumbTop = Color(0xFFF6F8FC), thumbBottom = Color(0xFFC8D4E8),
+    eqCurve = Color(0xFFFFB040), eqCurveBg = Color(0x99101A30),
+    visBars = listOf(Color(0xFFF0F6FF), Color(0xFFA8D4FF), Color(0xFF5A9CE8)),
+    visPeak = Color(0xFFEAF0FA),
+    listBg = Color(0x99101A30), listText = Color(0xFFD8E2F4),
+    listCurrent = Color(0xFFFFFFFF), listSelBg = Color(0x664A78C8),
+    menuBg = Color(0xFF1E2E52), menuText = Color(0xFFF0F4FC),
+    labelText = Color(0xFFB4C4E0),
+    corner = 16.dp,
+    lcdFont = FontFamily.SansSerif, uiFont = FontFamily.SansSerif, listFont = FontFamily.SansSerif,
+)
+
 fun skinFor(id: SkinId): Skin = when (id) {
     SkinId.CLASSIC -> ClassicSkin
     SkinId.MODERN -> ModernSkin
     SkinId.GRAPHITE -> GraphiteSkin
+    SkinId.VINYL -> VinylSkin
 }
 
 val LocalSkin = staticCompositionLocalOf { ClassicSkin }

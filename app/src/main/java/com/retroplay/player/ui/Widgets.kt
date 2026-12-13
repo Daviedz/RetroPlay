@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -162,6 +164,14 @@ fun SkinWindow(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val s = LocalSkin.current
+    if (s.isVinyl) {
+        // RetroVinyl: no frame or face, the window sits straight on the translucent full-screen overlay
+        Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            TitleBar(title, onClose, leading)
+            Column((if (fill) Modifier.weight(1f) else Modifier).padding(horizontal = 8.dp), content = content)
+        }
+        return
+    }
     val shape = RoundedCornerShape(s.corner)
     val frame = if (s.isClassic) Modifier.bevel(s.edgeLight, s.edgeDark, width = 2.dp)
     else Modifier.border(1.dp, s.edgeDark, shape)
@@ -184,6 +194,22 @@ fun SkinWindow(
 @Composable
 fun TitleBar(title: String, onClose: (() -> Unit)?, leading: (@Composable () -> Unit)?) {
     val s = LocalSkin.current
+    if (s.isVinyl) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(40.dp)) { leading?.invoke() }
+            Text(
+                title, color = s.titleText, fontFamily = s.uiFont, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                letterSpacing = 3.sp, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+            )
+            if (onClose != null) Box(
+                Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape).tap(onClose),
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(Glyph.CLOSE, s.titleText, Modifier.size(13.dp)) }
+            else Spacer(Modifier.width(40.dp))
+        }
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -193,7 +219,9 @@ fun TitleBar(title: String, onClose: (() -> Unit)?, leading: (@Composable () -> 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) leading() else Spacer(Modifier.width(22.dp))
-        Stripes(Modifier.weight(1f))
+        // Under a camera hole (full screen, top of the screen): title on the left, stripes under the hole
+        val avoid = LocalAvoidTopCenter.current
+        if (!avoid) Stripes(Modifier.weight(1f))
         Text(
             title,
             color = s.titleText,
@@ -212,6 +240,9 @@ fun TitleBar(title: String, onClose: (() -> Unit)?, leading: (@Composable () -> 
         } else Spacer(Modifier.width(22.dp))
     }
 }
+
+/** True for the window at the very top of a full-screen layout with a camera hole in the middle of the top edge. */
+val LocalAvoidTopCenter = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
 private fun Stripes(modifier: Modifier) {
@@ -266,7 +297,7 @@ fun SkinTextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modi
 
 /** Button with a little indicator light, like the EQ / PL / SHUFFLE toggles. */
 @Composable
-fun LedToggle(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, glyph: Glyph? = null) {
+fun LedToggle(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, glyph: Glyph? = null, fontSize: TextUnit = 10.sp) {
     val s = LocalSkin.current
     SkinButton(onClick, modifier) {
         Row(
@@ -281,7 +312,7 @@ fun LedToggle(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifie
             Spacer(Modifier.width(4.dp))
             if (glyph != null) GlyphIcon(glyph, s.btnText, Modifier.size(13.dp))
             if (label.isNotEmpty()) Text(
-                label, color = s.btnText, fontSize = 10.sp, fontFamily = s.uiFont,
+                label, color = s.btnText, fontSize = fontSize, fontFamily = s.uiFont,
                 fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
             )
         }
@@ -392,7 +423,8 @@ fun GlyphIcon(g: Glyph, color: Color, modifier: Modifier = Modifier.size(14.dp))
 fun LcdBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val s = LocalSkin.current
     val shape = if (s.isClassic) RectangleShape else RoundedCornerShape(8.dp)
-    val edge = if (s.isClassic) Modifier.bevel(s.edgeDark, s.edgeLight) else Modifier.border(1.dp, s.edgeDark, shape)
+    val edge = if (s.isClassic) Modifier.bevel(s.edgeDark, s.edgeLight) else if (s.isVinyl) Modifier
+    else Modifier.border(1.dp, s.edgeDark, shape)
     Box(modifier.clip(shape).background(s.lcdBrush).then(edge), content = content)
 }
 
@@ -401,8 +433,9 @@ fun LcdBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Un
 fun ListBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val s = LocalSkin.current
     val shape = if (s.isClassic) RectangleShape else RoundedCornerShape(6.dp)
-    val edge = if (s.isClassic) Modifier.bevel(s.edgeDark, s.edgeLight) else Modifier.border(1.dp, s.edgeDark, shape)
-    Box(modifier.clip(shape).background(s.listBg).then(edge), content = content)
+    val edge = if (s.isClassic) Modifier.bevel(s.edgeDark, s.edgeLight) else if (s.isVinyl) Modifier
+    else Modifier.border(1.dp, s.edgeDark, shape)
+    Box(modifier.clip(shape).background(if (s.isVinyl) Color.Transparent else s.listBg).then(edge), content = content)
 }
 
 @Composable
@@ -605,17 +638,25 @@ fun SkinSlider(
     vertical: Boolean,
     modifier: Modifier = Modifier,
     onFinished: () -> Unit = {},
+    waitForSlop: Boolean = false,
     render: DrawScope.(Float) -> Unit,
 ) {
     val change by rememberUpdatedState(onValueChange)
     val finish by rememberUpdatedState(onFinished)
     Canvas(
-        modifier.pointerInput(vertical) {
+        modifier.pointerInput(vertical, waitForSlop) {
             fun pos(o: Offset) = (if (vertical) 1f - o.y / size.height else o.x / size.width).coerceIn(0f, 1f)
             awaitEachGesture {
                 val down = awaitFirstDown()
-                down.consume()
-                change(pos(down.position))
+                if (waitForSlop && vertical) {
+                    // Only take the gesture once the finger moves up/down; a sideways swipe goes to the scrolling row
+                    val start = awaitVerticalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() }
+                        ?: return@awaitEachGesture
+                    change(pos(start.position))
+                } else {
+                    down.consume()
+                    change(pos(down.position))
+                }
                 while (true) {
                     val ev = awaitPointerEvent()
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -691,9 +732,9 @@ fun HBar(
 
 /** Vertical EQ slider. value 0..1, 0.5 = 0 dB. */
 @Composable
-fun VBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+fun VBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, big: Boolean = false, fillColor: Color? = null) {
     val s = LocalSkin.current
-    SkinSlider(value, onChange, vertical = true, modifier = modifier) { v ->
+    SkinSlider(value, onChange, vertical = true, modifier = modifier, waitForSlop = big) { v ->
         val w = size.width
         val h = size.height
         if (s.isClassic) {
@@ -710,13 +751,19 @@ fun VBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier)
             bevelRect(Offset((w - tw) / 2, y), Size(tw, th), s.thumbTop, s.thumbBottom, Color.White, s.edgeDark)
             drawLine(s.edgeDark, Offset((w - tw) / 2 + 3, y + th / 2), Offset((w + tw) / 2 - 3, y + th / 2), 1.dp.toPx())
         } else {
-            val gw = 5.dp.toPx()
+            val gw = (if (big) 8.dp else 5.dp).toPx()
             val gx = (w - gw) / 2
             val r = CornerRadius(gw / 2)
             drawRoundRect(s.groove, Offset(gx, 0f), Size(gw, h), r)
-            val rad = (w / 2).coerceAtMost(8.dp.toPx())
+            val rad = (w / 2).coerceAtMost((if (big) 15.dp else 8.dp).toPx())
             val cy = rad + (h - 2 * rad) * (1 - v)
-            drawRoundRect(s.seekFill, Offset(gx, min(h / 2, cy)), Size(gw, abs(cy - h / 2)), r)
+            if (fillColor != null) {
+                // colour from the bottom up to the knob, fading in from the bottom
+                drawRoundRect(
+                    Brush.verticalGradient(listOf(fillColor, fillColor.copy(alpha = 0.25f)), startY = cy, endY = h),
+                    Offset(gx, cy), Size(gw, h - cy), r,
+                )
+            } else drawRoundRect(s.seekFill, Offset(gx, min(h / 2, cy)), Size(gw, abs(cy - h / 2)), r)
             drawCircle(
                 Brush.verticalGradient(listOf(s.thumbTop, s.thumbBottom), startY = cy - rad, endY = cy + rad),
                 rad, Offset(w / 2, cy),

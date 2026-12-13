@@ -17,6 +17,9 @@ import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.retroplay.player.ui.drawWidgetArm
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import com.retroplay.player.MainActivity
@@ -167,6 +170,7 @@ object WidgetUpdater {
 
     private fun build(ctx: Context, c: PlayerController, id: Int, full: Boolean): RemoteViews {
         val s = skinFor(c.skin)
+        if (s.isVinyl) return buildVinyl(ctx, c, s, id, full)
         val rv = RemoteViews(ctx.packageName, R.layout.widget_player)
         val g = geometry(ctx, id, c.widgetLcd)
         val art = artMode(ctx)
@@ -203,15 +207,21 @@ object WidgetUpdater {
         )
 
         // ---- skin
-        val classic = s.isClassic
-        val graphite = s.id == com.retroplay.player.player.SkinId.GRAPHITE
-        val btnBg = if (graphite) R.drawable.widget_btn_graphite else if (classic) R.drawable.widget_btn_classic else R.drawable.widget_btn_modern
-        val lcdBg = if (graphite) R.drawable.widget_lcd_graphite else if (classic) R.drawable.widget_lcd_classic else R.drawable.widget_lcd_modern
-        rv.setInt(R.id.w_root, "setBackgroundResource",
-            if (graphite) R.drawable.widget_face_graphite else if (classic) R.drawable.widget_face_classic else R.drawable.widget_face_modern)
-        rv.setInt(R.id.w_title, "setBackgroundResource",
-            if (graphite) R.drawable.widget_title_graphite else if (classic) R.drawable.widget_title_classic else R.drawable.widget_title_modern)
-        val stripes = if (graphite) R.drawable.widget_stripes_graphite else if (classic) R.drawable.widget_stripes_classic else R.drawable.widget_stripes_modern
+        val res = when (s.id) {
+            com.retroplay.player.player.SkinId.CLASSIC -> intArrayOf(R.drawable.widget_btn_classic, R.drawable.widget_lcd_classic,
+                R.drawable.widget_face_classic, R.drawable.widget_title_classic, R.drawable.widget_stripes_classic)
+            com.retroplay.player.player.SkinId.MODERN -> intArrayOf(R.drawable.widget_btn_modern, R.drawable.widget_lcd_modern,
+                R.drawable.widget_face_modern, R.drawable.widget_title_modern, R.drawable.widget_stripes_modern)
+            com.retroplay.player.player.SkinId.GRAPHITE -> intArrayOf(R.drawable.widget_btn_graphite, R.drawable.widget_lcd_graphite,
+                R.drawable.widget_face_graphite, R.drawable.widget_title_graphite, R.drawable.widget_stripes_graphite)
+            com.retroplay.player.player.SkinId.VINYL -> intArrayOf(R.drawable.widget_btn_vinyl, R.drawable.widget_lcd_vinyl,
+                R.drawable.widget_face_vinyl, R.drawable.widget_title_vinyl, R.drawable.widget_stripes_vinyl)
+        }
+        val btnBg = res[0]
+        val lcdBg = res[1]
+        rv.setInt(R.id.w_root, "setBackgroundResource", res[2])
+        rv.setInt(R.id.w_title, "setBackgroundResource", res[3])
+        val stripes = res[4]
         rv.setInt(R.id.w_stripe1, "setBackgroundResource", stripes)
         rv.setInt(R.id.w_stripe2, "setBackgroundResource", stripes)
         intArrayOf(R.id.w_lcd, R.id.w_marquee_box, R.id.w_kbps, R.id.w_khz).forEach {
@@ -286,6 +296,147 @@ object WidgetUpdater {
         VOL_ZONES.forEachIndexed { i, z -> rv.setOnClickPendingIntent(z, command(ctx, "vol", i, 300 + i)) }
         BAL_ZONES.forEachIndexed { i, z -> rv.setOnClickPendingIntent(z, command(ctx, "bal", i, 400 + i)) }
         SEEK_ZONES.forEachIndexed { i, z -> rv.setOnClickPendingIntent(z, command(ctx, "seek", i, 500 + i)) }
+        return rv
+    }
+
+    // ------------------------------------------------------- RetroVinyl widget
+
+    /** Widget size in dp as the launcher reports it (width, height). */
+    private fun sizeDp(ctx: Context, id: Int): Pair<Int, Int> {
+        val o = AppWidgetManager.getInstance(ctx).getAppWidgetOptions(id)
+        val land = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val w = (if (land) o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) else o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH))
+            .takeIf { it > 0 } ?: 320
+        val h = (if (land) o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) else o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+            .takeIf { it > 0 } ?: 140
+        return w to h
+    }
+
+    private var labelKey: Any? = null
+    private var labelBmp: android.graphics.Bitmap? = null
+
+    /** The cover for the record label, or the printed label (title / artist) when there is none. */
+    private fun labelFor(c: PlayerController): android.graphics.Bitmap? {
+        c.currentArt?.let { return it }
+        val t = c.currentTrack
+        val key = listOf(t?.uri, t?.title)
+        if (key != labelKey || labelBmp == null) {
+            labelBmp = runCatching { com.retroplay.player.ui.printedLabel(t, 360).asAndroidBitmap() }.getOrNull()
+            labelKey = key
+        }
+        return labelBmp
+    }
+
+    /**
+     * The record for the widget: grooves, the label turned to [angle] (so each frame differs while playing:
+     * some launchers skip a picture identical to the last one) and a small tonearm, on the record while playing.
+     */
+    /** Width / height of the turntable picture: the record plus room for the tonearm on its right and top. */
+    private const val DECK_ASPECT = 2.5f / 2.3f
+
+    private fun vinylDisc(c: PlayerController, hPx: Int, angle: Float, frac: Float): android.graphics.Bitmap {
+        val wPx = (hPx * DECK_ASPECT).roundToInt()
+        val bmp = android.graphics.Bitmap.createBitmap(wPx, hPx, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        val r = hPx / 2.3f
+        val ctr = r * 1.06f          // record centre x
+        val cty = r * 1.22f          // record centre y (the counterweight swings up when the arm is parked)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = AColor.argb(90, 0, 0, 0)
+        cv.drawCircle(ctr + r * 0.03f, cty + r * 0.05f, r * 1.01f, p)
+        val rec = com.retroplay.player.ui.recordBitmap(r.roundToInt()).asAndroidBitmap()
+        cv.drawBitmap(rec, ctr - rec.width / 2f, cty - rec.height / 2f, null)
+        val lr = r * 0.44f
+        labelFor(c)?.let { lab ->
+            cv.save()
+            cv.rotate(angle, ctr, cty)
+            cv.clipPath(android.graphics.Path().apply { addCircle(ctr, cty, lr, android.graphics.Path.Direction.CW) })
+            val side = min(lab.width, lab.height)
+            val src = android.graphics.Rect((lab.width - side) / 2, (lab.height - side) / 2, (lab.width + side) / 2, (lab.height + side) / 2)
+            cv.drawBitmap(lab, src, android.graphics.RectF(ctr - lr, cty - lr, ctr + lr, cty + lr),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
+            cv.restore()
+        }
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = maxOf(1f, r / 120f)
+        p.color = 0xFF14161C.toInt()
+        cv.drawCircle(ctr, cty, lr, p)
+        p.style = android.graphics.Paint.Style.FILL
+        p.color = 0xFFDDE2EA.toInt()
+        cv.drawCircle(ctr, cty, r * 0.035f, p)
+        // the same curved tonearm as in the app (bearing, counterweight, S-arm, slotted headshell)
+        val img = bmp.asImageBitmap()
+        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+            androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr,
+            androidx.compose.ui.graphics.Canvas(img), androidx.compose.ui.geometry.Size(wPx.toFloat(), hPx.toFloat()),
+        ) {
+            drawWidgetArm(androidx.compose.ui.geometry.Offset(ctr, cty), r, c.playState == PlayState.PLAYING, frac)
+        }
+        return bmp
+    }
+
+    /** RetroVinyl widget: record left, song + round see-through buttons right (layout widget_vinyl). */
+    private fun buildVinyl(ctx: Context, c: PlayerController, s: Skin, id: Int, full: Boolean): RemoteViews {
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_vinyl)
+        val (wDp, hDp) = sizeDp(ctx, id)
+        val d = min(ctx.resources.displayMetrics.density, 2.5f)
+        // Turntable beside the song, the buttons row (56 dp) below: the picture takes at most 45 % of the width
+        val discDp = min(hDp - 20 - 56, (wDp * 0.45f / DECK_ASPECT).toInt()).coerceIn(56, 200)
+        val t = c.currentTrack
+        val radio = t?.isStream == true
+        val playing = c.playState == PlayState.PLAYING
+        val angle = (c.positionMs / 1000f * 72f) % 360f
+        val pos = when {
+            radio -> com.retroplay.player.player.RadioSweep.fraction(t, playing)
+            c.durationMs > 0 -> c.positionMs.toFloat() / c.durationMs
+            else -> 0f
+        }
+        rv.setImageViewBitmap(R.id.wv_disc, vinylDisc(c, (discDp * d).toInt(), angle, if (radio) 0.3f else pos))
+        if (Build.VERSION.SDK_INT >= 31) {
+            rv.setViewLayoutWidth(R.id.wv_disc, discDp * DECK_ASPECT, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutHeight(R.id.wv_disc, discDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+        }
+        val seekW = ((wDp - 20 - discDp * DECK_ASPECT - 14).toInt().coerceAtLeast(60) * d).toInt()
+        rv.setImageViewBitmap(R.id.wv_seek, WidgetRenderer.slider(s, pos, s.volumeFill.toArgb(), false, seekW, (12 * d).toInt(), d))
+        if (!full) return rv
+
+        rv.setTextViewText(R.id.wv_title, t?.let { it.title.ifBlank { it.display } } ?: "RetroVinyl")
+        rv.setTextViewText(R.id.wv_artist, when {
+            t == null -> "Tap to open your music"
+            radio -> "Internet radio"
+            else -> t.artist.ifBlank { t.album }
+        })
+        val inf = c.info
+        rv.setTextViewText(R.id.wv_info, buildList {
+            if (radio) add("LIVE RADIO")
+            inf?.format?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            inf?.kbps?.takeIf { it > 0 }?.let { add("$it kbps") }
+            inf?.khz?.takeIf { it > 0 }?.let { add("$it kHz") }
+            if (inf != null) add(if (inf.stereo) "Stereo" else "Mono")
+        }.joinToString("  |  "))
+        rv.setImageViewResource(R.id.wv_play_icon, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        val gold = s.activeGlyph.toArgb()
+        val white = s.btnText.toArgb()
+        rv.setInt(R.id.wv_shuf_icon, "setColorFilter", if (c.shuffleOn) gold else white)
+        rv.setInt(R.id.wv_rep_icon, "setColorFilter", if (c.repeatOn) gold else white)
+        rv.setInt(R.id.wv_shuf, "setBackgroundResource", if (c.shuffleOn) R.drawable.widget_vinyl_round_on else R.drawable.widget_vinyl_round)
+        rv.setInt(R.id.wv_rep, "setBackgroundResource", if (c.repeatOn) R.drawable.widget_vinyl_round_on else R.drawable.widget_vinyl_round)
+
+        rv.setOnClickPendingIntent(R.id.wv_prev, service(ctx, PlaybackService.ACTION_PREV, 11))
+        rv.setOnClickPendingIntent(R.id.wv_next, service(ctx, PlaybackService.ACTION_NEXT, 15))
+        rv.setOnClickPendingIntent(
+            R.id.wv_play,
+            when {
+                c.playlist.isEmpty() -> activity(ctx, "files", 101)
+                playing -> service(ctx, PlaybackService.ACTION_PAUSE, 13)
+                else -> service(ctx, PlaybackService.ACTION_PLAY, 12)
+            },
+        )
+        rv.setOnClickPendingIntent(R.id.wv_shuf, command(ctx, "shuffle", 0, 202))
+        rv.setOnClickPendingIntent(R.id.wv_rep, command(ctx, "repeat", 0, 203))
+        rv.setOnClickPendingIntent(R.id.wv_disc, activity(ctx, null, 100))
+        rv.setOnClickPendingIntent(R.id.wv_title, activity(ctx, null, 100))
+        rv.setOnClickPendingIntent(R.id.wv_artist, activity(ctx, null, 100))
         return rv
     }
 

@@ -51,12 +51,9 @@ import java.util.Locale
 fun LibraryDialog(c: PlayerController) {
     val tab = c.libraryTab ?: return
     val s = LocalSkin.current
-    Dialog(
-        onDismissRequest = { c.libraryTab = null },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    SkinOverlay(onDismiss = { c.libraryTab = null }) {
         SkinLocals {
-            Box(Modifier.fillMaxSize().background(s.desktop).padding(10.dp)) {
+            Box(Modifier.fillMaxSize()) {
                 SkinWindow("MEDIA LIBRARY", Modifier.fillMaxSize(), onClose = { c.libraryTab = null }, fill = true) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().height(28.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

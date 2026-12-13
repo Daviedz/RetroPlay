@@ -1,10 +1,11 @@
 # RetroPlay
 
-An Android music player with a classic late-90s desktop-player layout, written in Kotlin and Jetpack Compose. It has three switchable skins:
+An Android music player with a classic late-90s desktop-player layout, written in Kotlin and Jetpack Compose. It has four switchable skins:
 
 - **Classic Pixel**: a dark slate face, a black/green LCD, bevelled square buttons and a red-yellow-green spectrum analyser.
 - **Chrome 2K**: brushed silver, a blue LCD, round transport buttons and a menu bar.
 - **Graphite**: a mid-2000s dark modular look: gunmetal-grey bevelled windows, a near-black LCD with cool white text, silver buttons and sliders (volume, balance and seek bars all silver, silver spectrum peaks), and an orange accent.
+- **RetroVinyl**: a full-screen turntable. The album cover is the record label and turns while the music plays; a curved silver tonearm swings onto the record and moves inward as the song goes on. Navy background with the blurred cover behind it, see-through round controls, a gold accent. Songs without a cover and radio stations get a printed label (title and artist, or station name, around the edge). The playlist, equalizer (large sliders with colour per band, presets in a card), audio output, lyrics, library, search and menu open as full-screen see-through pages over the blurred player. Its home-screen widget is a small turntable with the song and round buttons.
 
 All skins are original artwork drawn in code. They borrow the style of the era but contain no copied skin graphics or logos.
 
@@ -23,7 +24,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 ## Features
 - **Main window**: time display (tap it to switch between elapsed and remaining; it blinks while paused), a scrolling title, kbps / kHz / mono-stereo readouts, the file format (FLAC, MP3, AAC, ALAC, WAV, AIFF, OGG, OPUS …), a spectrum or oscilloscope visualizer (tap it to change mode), volume, balance, seek bar, Prev / Play / Pause / Stop / Next / Eject, Shuffle and Repeat.
 - **Landscape and tablets**: turn the phone or tablet sideways and the windows sit side by side: the main window with the playlist under it on the left, the equalizer with a large album cover under it on the right. Works in all three skins; portrait keeps the stacked windows.
-- **Full screen** (Options → Full screen: Off / In landscape / Always): hides the status and navigation bars so the player fills the screen. Swipe from the edge to see them for a moment. In landscape the windows also use the strip beside the camera hole.
+- **Full screen** (Options → Full screen: Off / On): hides the status and navigation bars in portrait and landscape so the player fills the screen, the strip beside the camera hole too (the top window's title moves aside so the hole doesn't cover it). Swipe from the edge to see the bars for a moment.
 - **Default music player**: RetroPlay can be set as the phone's default music app, and audio files from a file manager, downloads or chat apps can be opened with it. The file is added to the playlist and plays at once.
 - **Equalizer**: the GEQ / PEQ button switches between two equalizers. Both have a preamp, an on/off switch, a curve preview and their own presets, and RESET and PRESETS act on the one shown.
   - **Graphic (GEQ)**: 10 sliders (60 Hz–16 kHz) and 11 presets.
@@ -101,6 +102,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
+- **1.13.0**: new RetroVinyl skin (turntable, portrait and landscape, full-screen see-through pages, its own widget). Full screen is now Off / On and covers portrait too, the camera strip included, in every skin. The Audio output and Help texts scroll.
 - **1.12.3**: RetroPlay can be set as the default music player, and audio files can be opened with it ("Open with RetroPlay" plays the file at once).
 - **1.12.2**: Landscape full screen also uses the strip beside the camera hole, so the windows fill the whole screen.
 - **1.12.1**: Full screen (Options > Full screen: Off / In landscape / Always) hides the status and navigation bars; swipe from the edge to see them for a moment.

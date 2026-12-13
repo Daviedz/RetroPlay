@@ -37,8 +37,9 @@ fun optionsMenu(c: PlayerController) = skinMenu(c) + listOf(
     MenuItem("Repeat", checked = c.repeatOn) { c.toggleRepeat() },
     MenuItem("Show time remaining", checked = c.showRemaining) { c.showRemaining = !c.showRemaining },
     MenuItem("Show player on lock screen", checked = c.showOnLock) { c.showOnLock = !c.showOnLock },
-) + listOf("Off", "In landscape", "Always").mapIndexed { i, name ->
-    MenuItem("Full screen: $name", checked = c.fullScreen == i) {
+) + listOf("Off", "On").mapIndexed { i, name ->
+    // On = no status / navigation bars in portrait and landscape (older "In landscape" / "Always" both count as On)
+    MenuItem("Full screen: $name", checked = (c.fullScreen >= 1) == (i == 1)) {
         c.fullScreen = i
         c.save()
     }

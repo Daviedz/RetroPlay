@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(controller.showOnLock) { showOverLockScreen(controller.showOnLock) }
             val conf = LocalConfiguration.current
             val landscape = conf.screenWidthDp > conf.screenHeightDp
-            val hideBars = when (controller.fullScreen) { 0 -> false; 1 -> landscape; else -> true }
+            // Full screen On hides the bars in both orientations, for every skin
+            val hideBars = controller.fullScreen >= 1
             LaunchedEffect(hideBars) { setFullScreen(hideBars) }
             PlayerScreen(controller, actions)
         }

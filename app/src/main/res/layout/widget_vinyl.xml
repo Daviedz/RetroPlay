@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RetroVinyl home-screen widget: the record (cover as label, turning while playing) with the song beside it,
+     the round see-through buttons in a row below. Bitmaps come from WidgetUpdater.buildVinyl. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wv_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_face_vinyl"
+    android:padding="10dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/wv_disc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingStart="12dp"
+                android:paddingEnd="2dp">
+
+                <TextView
+                    android:id="@+id/wv_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="marquee"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:marqueeRepeatLimit="marquee_forever"
+                    android:singleLine="true"
+                    android:textColor="#F0F4FC"
+                    android:textSize="15sp"
+                    android:textStyle="bold">
+                    <requestFocus />
+                </TextView>
+
+                <TextView
+                    android:id="@+id/wv_artist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="#DCE4F4"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/wv_info"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="#A0B2D2"
+                    android:textSize="10sp" />
+
+                <ImageView
+                    android:id="@+id/wv_seek"
+                    android:layout_width="match_parent"
+                    android:layout_height="12dp"
+                    android:layout_marginTop="8dp"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <FrameLayout android:id="@+id/wv_shuf" android:layout_width="40dp" android:layout_height="40dp"
+                    android:layout_gravity="center" android:background="@drawable/widget_vinyl_round">
+                    <ImageView android:id="@+id/wv_shuf_icon" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center"
+                        android:contentDescription="@null" android:src="@drawable/ic_shuffle" />
+                </FrameLayout>
+            </FrameLayout>
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <FrameLayout android:id="@+id/wv_prev" android:layout_width="40dp" android:layout_height="40dp"
+                    android:layout_gravity="center" android:background="@drawable/widget_vinyl_round">
+                    <ImageView android:layout_width="17dp" android:layout_height="17dp" android:layout_gravity="center"
+                        android:contentDescription="@null" android:src="@drawable/ic_prev" />
+                </FrameLayout>
+            </FrameLayout>
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <FrameLayout android:id="@+id/wv_play" android:layout_width="48dp" android:layout_height="48dp"
+                    android:layout_gravity="center" android:background="@drawable/widget_vinyl_round">
+                    <ImageView android:id="@+id/wv_play_icon" android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="center"
+                        android:contentDescription="@null" android:src="@drawable/ic_play" />
+                </FrameLayout>
+            </FrameLayout>
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <FrameLayout android:id="@+id/wv_next" android:layout_width="40dp" android:layout_height="40dp"
+                    android:layout_gravity="center" android:background="@drawable/widget_vinyl_round">
+                    <ImageView android:layout_width="17dp" android:layout_height="17dp" android:layout_gravity="center"
+                        android:contentDescription="@null" android:src="@drawable/ic_next" />
+                </FrameLayout>
+            </FrameLayout>
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <FrameLayout android:id="@+id/wv_rep" android:layout_width="40dp" android:layout_height="40dp"
+                    android:layout_gravity="center" android:background="@drawable/widget_vinyl_round">
+                    <ImageView android:id="@+id/wv_rep_icon" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center"
+                        android:contentDescription="@null" android:src="@drawable/ic_repeat" />
+                </FrameLayout>
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

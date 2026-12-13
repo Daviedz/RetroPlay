@@ -57,9 +57,9 @@ fun SearchDialog(c: PlayerController) {
     }
     val close = { c.showSearch = false }
 
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    SkinOverlay(onDismiss = close) {
         SkinLocals {
-            Box(Modifier.fillMaxSize().background(s.desktop).padding(10.dp)) {
+            Box(Modifier.fillMaxSize()) {
                 SkinWindow("SEARCH", Modifier.fillMaxSize(), onClose = close, fill = true) {
                     Spacer(Modifier.height(8.dp))
                     LcdTextField(query, { query = it }, "Type a ${by.label.lowercase()} name", Modifier.fillMaxWidth().height(34.dp))
@@ -92,6 +92,7 @@ fun SearchDialog(c: PlayerController) {
                                     i, t,
                                     isCurrent = c.currentTrack?.uri == t.uri, isSelected = false,
                                     modifier = Modifier.clickable { c.playTrack(t); close() },
+                                    showArt = s.isVinyl,
                                 )
                             }
                         }

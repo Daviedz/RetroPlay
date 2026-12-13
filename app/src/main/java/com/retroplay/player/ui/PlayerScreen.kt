@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
@@ -24,6 +25,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -47,14 +51,20 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
     var showHelp by remember { mutableStateOf(false) }
     val a = remember(actions) { actions.copy(showHelp = { showHelp = true }) }
 
-    MaterialTheme {
+    // RetroVinyl: dialogs (audio info, updates, help) in the skin's dark navy and gold instead of the light default
+    MaterialTheme(colorScheme = if (skin.isVinyl) VinylDialogColors else lightColorScheme()) {
         CompositionLocalProvider(LocalSkin provides skin, LocalActions provides a) {
-            SkinLocals {
+            SkinLocals { Box(Modifier.fillMaxSize()) {
+              if (skin.isVinyl) VinylScreen(c) else {
                 // Landscape full screen: use the whole screen, the camera-hole strip too (the hole is a small dot
                 // at the edge). Otherwise keep clear of the bars and the camera hole as before.
                 val conf = LocalConfiguration.current
                 val landscape = conf.screenWidthDp > conf.screenHeightDp
-                val edgeToEdge = landscape && c.fullScreen >= 1
+                // Full screen (portrait too): the windows also use the camera strip, like RetroVinyl
+                val edgeToEdge = c.fullScreen >= 1
+                // Portrait full screen with a camera hole: keep the top window's title off it
+                val hole = WindowInsets.displayCutout.getTop(androidx.compose.ui.platform.LocalDensity.current) > 0
+                val avoidHole = edgeToEdge && !landscape && hole
                 val insets = if (edgeToEdge) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
                 else Modifier.safeDrawingPadding()
                 BoxWithConstraints(
@@ -74,7 +84,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                         ) {
                             Column(Modifier.width(colW).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
                                 WindowStack(viewport = viewport, minFill = 150.dp, gap = 8.dp) {
-                                    if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c)
+                                    CompositionLocalProvider(LocalAvoidTopCenter provides avoidHole) { if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c) }
                                     if (c.showPl) Box(Modifier.layoutId(FILL)) { PlaylistWindow(c, Modifier.fillMaxSize()) }
                                 }
                             }
@@ -94,7 +104,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                                 .padding(10.dp),
                         ) {
                             WindowStack(viewport = viewport, minFill = 190.dp, gap = 8.dp) {
-                                if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c)
+                                CompositionLocalProvider(LocalAvoidTopCenter provides avoidHole) { if (skin.isClassic) ClassicMainWindow(c) else ModernMainWindow(c) }
                                 if (c.showArt) ArtWindow(c)
                                 if (c.showEq) EqWindow(c)
                                 if (c.showPl) Box(Modifier.layoutId(FILL)) { PlaylistWindow(c, Modifier.fillMaxSize()) }
@@ -102,11 +112,12 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                         }
                     }
                 }
+              }
                 LibraryDialog(c)
                 SearchDialog(c)
                 AddToPlaylistDialog(c)
                 LyricsOverlay(c)
-            }
+            } }
             Updater.available?.let { u ->
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
                 AlertDialog(
@@ -128,7 +139,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                     onDismissRequest = { c.audioInfo = null },
                     confirmButton = { TextButton(onClick = { c.audioInfo = null }) { Text("OK") } },
                     title = { Text("Audio output" + (c.dacName?.let { " · $it" } ?: "")) },
-                    text = { Text(txt) },
+                    text = { Text(txt, Modifier.verticalScroll(rememberScrollState())) },
                 )
             }
             if (showHelp) {
@@ -136,7 +147,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                     onDismissRequest = { showHelp = false },
                     confirmButton = { TextButton(onClick = { showHelp = false }) { Text("OK") } },
                     title = { Text("RetroPlay") },
-                    text = { Text(HELP_TEXT) },
+                    text = { Text(HELP_TEXT, Modifier.verticalScroll(rememberScrollState())) },
                 )
             }
         }
@@ -144,6 +155,13 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
 }
 
 private const val FILL = "fill"
+
+private val VinylDialogColors = darkColorScheme(
+    primary = Color(0xFFFFB040), onPrimary = Color(0xFF1A1200),
+    surface = Color(0xFF1E2E52), onSurface = Color(0xFFF0F4FC), onSurfaceVariant = Color(0xFFB4C4E0),
+    surfaceContainer = Color(0xFF1E2E52), surfaceContainerHigh = Color(0xFF1E2E52), surfaceContainerHighest = Color(0xFF24385F),
+    background = Color(0xFF16233F), onBackground = Color(0xFFF0F4FC),
+)
 
 /**
  * Stacks the windows vertically. The window tagged [FILL] (the playlist) gets all the

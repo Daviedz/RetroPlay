@@ -1,5 +1,9 @@
 package com.retroplay.player.ui
 
+import androidx.compose.foundation.layout.Column
+
+import androidx.compose.foundation.layout.size
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -34,13 +38,13 @@ import com.retroplay.player.player.formatLong
 import com.retroplay.player.player.formatTime
 
 @Composable
-fun PlaylistWindow(c: PlayerController, modifier: Modifier = Modifier) {
+fun PlaylistWindow(c: PlayerController, modifier: Modifier = Modifier, onClose: () -> Unit = { c.showPl = false }) {
     val s = LocalSkin.current
     val a = LocalActions.current
     SkinWindow(
         title = if (s.isClassic) "PLAYLIST" else "PLAYLIST EDITOR",
         modifier = modifier,
-        onClose = { c.showPl = false },
+        onClose = onClose,
         fill = true,
     ) {
         if (!s.isClassic) {
@@ -114,9 +118,35 @@ fun TrackRow(
     isCurrent: Boolean,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
+    showArt: Boolean = false,
 ) {
     val s = LocalSkin.current
     val color = if (isCurrent) s.listCurrent else s.listText
+    if (showArt) {
+        // Cover + title over artist (search results in RetroVinyl)
+        Row(
+            modifier.fillMaxWidth().background(if (isSelected) s.listSelBg else Color.Transparent)
+                .padding(horizontal = 4.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtImage(track, Modifier.size(46.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title.ifBlank { track.display }, color = color, fontSize = 15.sp, fontFamily = s.listFont,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (track.artist.isNotBlank()) Text(
+                    track.artist, color = color.copy(alpha = 0.65f), fontSize = 13.sp, fontFamily = s.listFont,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(track.durationLabel(), color = color.copy(alpha = 0.8f), fontSize = 13.sp, fontFamily = s.listFont, maxLines = 1)
+        }
+        return
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -125,7 +155,7 @@ fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "${index + 1}. ${track.display}",
+            if (s.isVinyl) track.display else "${index + 1}. ${track.display}",
             color = color, fontSize = 14.sp, fontFamily = s.listFont,
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
