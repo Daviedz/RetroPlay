@@ -18,6 +18,14 @@ All skins are original artwork drawn in code. They borrow the style of the era b
 
 Portrait (left) and landscape full screen (right).
 
+<p>
+  <img src="screenshots/retroplay-vinyl.jpg" alt="RetroPlay RetroVinyl skin in portrait: a turntable with the album cover as the record label and a curved tonearm on the record, song details, spectrum, see-through round controls and the PL / EQ / AUDIO OUT / LYRICS / SKIN buttons" height="420">
+  &nbsp;
+  <img src="screenshots/retroplay-vinyl-landscape.jpg" alt="RetroPlay RetroVinyl skin in landscape, full screen: the turntable on the left, song details, controls, volume and spectrum on the right" height="420">
+</p>
+
+The RetroVinyl skin in portrait (left) and landscape (right).
+
 ## Download
 Get the latest signed APK from the [Releases page](https://github.com/Daviedz/RetroPlay/releases/latest). Once it's installed, RetroPlay tells you about new versions and can install them itself (see **Updates** below).
 
