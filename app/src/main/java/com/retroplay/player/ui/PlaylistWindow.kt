@@ -119,11 +119,12 @@ fun TrackRow(
     isSelected: Boolean,
     modifier: Modifier = Modifier,
     showArt: Boolean = false,
+    showTime: Boolean = true,
 ) {
     val s = LocalSkin.current
     val color = if (isCurrent) s.listCurrent else s.listText
     if (showArt) {
-        // Cover + title over artist (search results in RetroVinyl)
+        // Cover + title over artist (search results and the playlist in RetroVinyl)
         Row(
             modifier.fillMaxWidth().background(if (isSelected) s.listSelBg else Color.Transparent)
                 .padding(horizontal = 4.dp, vertical = 5.dp),
@@ -142,8 +143,10 @@ fun TrackRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Text(track.durationLabel(), color = color.copy(alpha = 0.8f), fontSize = 13.sp, fontFamily = s.listFont, maxLines = 1)
+            if (showTime) {
+                Spacer(Modifier.width(8.dp))
+                Text(track.durationLabel(), color = color.copy(alpha = 0.8f), fontSize = 13.sp, fontFamily = s.listFont, maxLines = 1)
+            }
         }
         return
     }
@@ -176,6 +179,7 @@ private fun PlaylistRow(
     onLongPress: () -> Unit,
 ) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val vinyl = LocalSkin.current.isVinyl
     TrackRow(
         index, track, isCurrent, isSelected,
         Modifier.pointerInput(index, track.uri) {
@@ -187,5 +191,6 @@ private fun PlaylistRow(
                 },
             )
         },
+        showArt = vinyl, showTime = !vinyl,      // RetroVinyl: covers, no song lengths
     )
 }

@@ -21,6 +21,12 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 
 /**
+ * RetroPlay's own player for a USB DAC. Two uses:
+ *  - bit-perfect ([bitPerfect] = true), described below;
+ *  - processed ([bitPerfect] = false): the same decoder, but float samples through RetroPlay's own equalizer ([FirEq])
+ *    and balance into a float AudioTrack at the song's rate, for high-rate songs in "original sample rate" mode
+ *    (Android's EQ effect makes those stutter on some phones). Android's mixer still applies the phone volume.
+ *
  * Bit-perfect player for a USB DAC: MediaExtractor + MediaCodec decode the file, the samples are put into the DAC's
  * integer format WITHOUT any change of value (16/24-bit sources fit exactly in 24/32-bit words), and an AudioTrack at the
  * file's own sample rate sends them to the DAC (the framework's bit-perfect mixer passes them through untouched).
@@ -34,6 +40,7 @@ class PcmEngine(
     private val uri: Uri,
     private val device: AudioDeviceInfo,
     private val outFormat: AudioFormat,        // the DAC mode exactly as offered (rate, encoding, channel mask)
+    val bitPerfect: Boolean,
     private val onPrepared: () -> Unit,
     private val onCompletion: () -> Unit,
     private val onError: (String) -> Unit,
@@ -53,7 +60,12 @@ class PcmEngine(
     @Volatile var prepared = false; private set
 
     private val outRate = outFormat.sampleRate
-    private val outEncoding = outFormat.encoding
+    private val outEncoding = if (bitPerfect) outFormat.encoding else AudioFormat.ENCODING_PCM_FLOAT
+    private val eq: FirEq? = if (bitPerfect) null else FirEq(outRate)
+
+    /** Processed mode only: the equalizer curve and the balance gains. */
+    fun setEq(on: Boolean, preampDb: Float, curve: (Float) -> Float) { eq?.setSpec(on, preampDb, curve) }
+    fun setGains(left: Float, right: Float) { eq?.let { it.gainL = left; it.gainR = right } }
     private val outBytes = when (outEncoding) {
         AudioFormat.ENCODING_PCM_16BIT -> 2
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
@@ -104,7 +116,7 @@ class PcmEngine(
             open()
         } catch (e: Throwable) {
             UsbAudio.note("bit-perfect open failed", e)
-            if (!quit) main.post { onError("Bit-perfect: can't open (${e.message ?: e.javaClass.simpleName})") }
+            if (!quit) main.post { onError("USB DAC: can't open (${e.message ?: e.javaClass.simpleName})") }
             return
         }
         prepared = true
@@ -113,14 +125,16 @@ class PcmEngine(
             loop()
         } catch (e: Throwable) {
             UsbAudio.note("bit-perfect playback failed", e)
-            if (!quit) main.post { onError("Bit-perfect playback error") }
+            if (!quit) main.post { onError("USB DAC playback error") }
         }
     }
 
-    private var inFormatFloat = false
+    private var inEnc = AudioFormat.ENCODING_PCM_16BIT    // the decoder's output encoding
+    private val inFormatFloat get() = inEnc == AudioFormat.ENCODING_PCM_FLOAT
+    private var raw = false
     /** For the fidelity page: the decoder used and whether it gives float samples. */
     @Volatile var decoderName: String? = null; private set
-    val decodesFloat: Boolean get() = inFormatFloat
+    val decodedEncoding: Int get() = inEnc
     val routedDevice: AudioDeviceInfo? get() = try { track?.routedDevice } catch (_: Exception) { null }
     private var inChannels = 2
 
@@ -135,27 +149,34 @@ class PcmEngine(
         fmt ?: error("no audio track")
         durationMs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0
         inChannels = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
-        // ask the decoder for float: holds a 24-bit sample exactly; decoders that can't, give 16-bit
-        if (outEncoding != AudioFormat.ENCODING_PCM_16BIT) fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
-        val c = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+        // ask the decoder for float: holds a 24-bit sample exactly; decoders that can't, give 16-bit.
+        // Raw PCM (Android's FLAC / WAV extractors): the "decoder" only passes the extractor's samples on in the
+        // extractor's own format (24-bit FLAC = 32-bit integers), so never ask it for another one.
+        val mime = fmt.getString(MediaFormat.KEY_MIME)!!
+        raw = mime == MediaFormat.MIMETYPE_AUDIO_RAW
+        val rawEnc = encOf(fmt)
+        if (!raw && outEncoding != AudioFormat.ENCODING_PCM_16BIT) fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+        val c = MediaCodec.createDecoderByType(mime).also { codec = it }
         decoderName = try { c.name } catch (_: Exception) { null }
         c.configure(fmt, null, null, 0)
         c.start()
-        inFormatFloat = c.outputFormat.let { it.containsKey(MediaFormat.KEY_PCM_ENCODING) && it.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT }
+        inEnc = if (raw) rawEnc else encOf(c.outputFormat)
 
         // the track must match the DAC mode exactly (including how its 2 channels are described) to be bit-perfect
-        val af = outFormat
+        // (processed mode: a float track at the song's rate; Android's mixer runs at that rate too, see UsbAudio)
+        val af = if (bitPerfect) outFormat else AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(outRate).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
         val min = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_STEREO, outEncoding).coerceAtLeast(4096)
         val t = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(af)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(min * 2, outRate / 4 * 2 * outBytes))   // ~250 ms
+            .setBufferSizeInBytes(maxOf(min * 2, outRate / (if (bitPerfect) 4 else 2) * 2 * outBytes))   // ~250 / 500 ms
             .build()
         if (t.state != AudioTrack.STATE_INITIALIZED) { t.release(); error("DAC refused ${outRate} Hz") }
         t.setPreferredDevice(device)
         track = t
-        UsbAudio.note("bit-perfect open: ${outRate} Hz ${UsbAudio.encodingName(outEncoding)}, decoder ${if (inFormatFloat) "float" else "16-bit"}, ch $inChannels")
+        UsbAudio.note("${if (bitPerfect) "bit-perfect" else "own engine + EQ"} open: ${outRate} Hz ${UsbAudio.encodingName(outEncoding)}, decoder ${UsbAudio.encodingName(inEnc)}${if (raw) " (raw PCM)" else ""}, ch $inChannels")
     }
 
     private var outBuf: ByteBuffer = ByteBuffer.allocateDirect(65536).order(ByteOrder.LITTLE_ENDIAN)
@@ -175,6 +196,7 @@ class PcmEngine(
             if (req >= 0) {
                 try { t.pause(); t.flush() } catch (_: Exception) {}
                 c.flush()
+                eq?.reset()
                 ex.seekTo(req * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 val at = (ex.sampleTime.takeIf { it >= 0 } ?: (req * 1000)) / 1000
                 skipFrames = ((req - at).coerceAtLeast(0) * outRate / 1000)
@@ -217,11 +239,14 @@ class PcmEngine(
                         convertAndWrite(ob.slice().order(ByteOrder.LITTLE_ENDIAN), t)
                     }
                     c.releaseOutputBuffer(oi, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        eq?.flush { b, n -> writeFloats(b, n, t) }
+                        outputDone = true
+                    }
                 }
                 oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val f = c.outputFormat
-                    inFormatFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                    if (!raw) inEnc = encOf(f)
                     if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) inChannels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE) && f.getInteger(MediaFormat.KEY_SAMPLE_RATE) != outRate)
                         UsbAudio.note("decoder rate ${f.getInteger(MediaFormat.KEY_SAMPLE_RATE)} != DAC $outRate")
@@ -238,7 +263,8 @@ class PcmEngine(
 
     /** Decoder frames (float or 16-bit, any channel count) -> stereo frames in the DAC format, values unchanged. */
     private fun convertAndWrite(src: ByteBuffer, t: AudioTrack) {
-        val inBytes = if (inFormatFloat) 4 else 2
+        eq?.let { processAndWrite(src, t, it); return }
+        val inBytes = inBytesOf(inEnc)
         val ch = inChannels.coerceAtLeast(1)
         var frames = src.remaining() / (inBytes * ch)
         var first = 0
@@ -255,9 +281,9 @@ class PcmEngine(
             val base = f * ch * inBytes
             for (k in 0 until 2) {
                 val idx = base + (if (ch == 1) 0 else k) * inBytes
-                if (inFormatFloat) putFloat(o, src.getFloat(idx)) else putShort(o, src.getShort(idx).toInt())
+                if (inFormatFloat) putFloat(o, readF(src, idx)) else putInt32(o, readI32(src, idx))
                 if (k == 0) {
-                    val v = if (inFormatFloat) src.getFloat(idx) else src.getShort(idx) / 32768f
+                    val v = readF(src, idx)
                     visRing[visPos] = v; visPos = (visPos + 1) and 1023
                 }
             }
@@ -274,12 +300,82 @@ class PcmEngine(
         if (now - visLast > 45_000_000L) { visLast = now; emitVis() }
     }
 
-    private fun putShort(o: ByteBuffer, s: Int) {
+    private var fBuf = FloatArray(8192)
+
+    /** Processed mode: decoder frames -> stereo float -> RetroPlay's EQ + balance -> float track. */
+    private fun processAndWrite(src: ByteBuffer, t: AudioTrack, e: FirEq) {
+        val inBytes = inBytesOf(inEnc)
+        val ch = inChannels.coerceAtLeast(1)
+        val frames = src.remaining() / (inBytes * ch)
+        var first = 0
+        if (skipFrames > 0) {
+            val s = minOf(skipFrames, frames.toLong()).toInt()
+            skipFrames -= s; first = s
+        }
+        val cnt = frames - first
+        if (cnt <= 0) return
+        if (fBuf.size < cnt * 2) fBuf = FloatArray(cnt * 2)
+        val b = fBuf
+        for (f in first until frames) {
+            val base = f * ch * inBytes
+            for (k in 0 until 2) {
+                val idx = base + (if (ch == 1) 0 else k) * inBytes
+                b[2 * (f - first) + k] = readF(src, idx)
+            }
+        }
+        e.process(b, cnt) { o, n -> writeFloats(o, n, t) }
+    }
+
+    private fun writeFloats(o: FloatArray, frames: Int, t: AudioTrack) {
+        for (f in 0 until frames) { visRing[visPos] = o[2 * f]; visPos = (visPos + 1) and 1023 }
+        var off = 0
+        val total = frames * 2
+        while (off < total && !quit && seekReq.get() < 0) {
+            val n = t.write(o, off, total - off, AudioTrack.WRITE_NON_BLOCKING)
+            if (n < 0) error("AudioTrack write $n")
+            if (n == 0) Thread.sleep(5) else off += n
+        }
+        framesWritten += off / 2
+        val now = System.nanoTime()
+        if (now - visLast > 45_000_000L) { visLast = now; emitVis() }
+    }
+
+    private fun encOf(f: MediaFormat): Int =
+        if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) f.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+
+    private fun inBytesOf(e: Int): Int = when (e) {
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+        AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 4
+        else -> 2
+    }
+
+    private fun get24(src: ByteBuffer, i: Int): Int =
+        (src.get(i).toInt() and 0xFF) or ((src.get(i + 1).toInt() and 0xFF) shl 8) or (src.get(i + 2).toInt() shl 16)
+
+    /** One decoded sample as float (-1..1). */
+    private fun readF(src: ByteBuffer, i: Int): Float = when (inEnc) {
+        AudioFormat.ENCODING_PCM_FLOAT -> src.getFloat(i).let { if (it.isNaN()) 0f else it }
+        AudioFormat.ENCODING_PCM_32BIT -> src.getInt(i) / 2147483648f
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> get24(src, i) / 8388608f
+        AudioFormat.ENCODING_PCM_8BIT -> ((src.get(i).toInt() and 0xFF) - 128) / 128f
+        else -> src.getShort(i) / 32768f
+    }
+
+    /** One decoded integer sample, left-justified in 32 bits (exact). */
+    private fun readI32(src: ByteBuffer, i: Int): Int = when (inEnc) {
+        AudioFormat.ENCODING_PCM_32BIT -> src.getInt(i)
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> get24(src, i) shl 8
+        AudioFormat.ENCODING_PCM_8BIT -> ((src.get(i).toInt() and 0xFF) - 128) shl 24
+        else -> src.getShort(i).toInt() shl 16
+    }
+
+    private fun putInt32(o: ByteBuffer, v: Int) {
         when (outEncoding) {
-            AudioFormat.ENCODING_PCM_16BIT -> o.putShort(s.toShort())
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> put24(o, s shl 8)
-            AudioFormat.ENCODING_PCM_FLOAT -> o.putFloat(s / 32768f)
-            else -> o.putInt(s shl 16)
+            AudioFormat.ENCODING_PCM_16BIT -> o.putShort((v shr 16).toShort())
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> put24(o, v shr 8)
+            AudioFormat.ENCODING_PCM_FLOAT -> o.putFloat(v / 2147483648f)
+            else -> o.putInt(v)
         }
     }
 
@@ -306,7 +402,7 @@ class PcmEngine(
         val n = 1024
         val wave = ByteArray(n)
         for (i in 0 until n) {
-            val v = visRing[(visPos + i) and 1023]
+            val v = visRing[(visPos + i) and 1023].let { if (it.isNaN()) 0f else it.coerceIn(-1f, 1f) }
             wave[i] = ((v * 127f).roundToInt() + 128).coerceIn(0, 255).toByte()
             re[i] = v * (0.5f - 0.5f * cos(2.0 * PI * i / (n - 1)).toFloat())
             im[i] = 0f

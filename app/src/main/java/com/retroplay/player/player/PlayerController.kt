@@ -149,6 +149,34 @@ class PlayerController(private val app: Application) {
     /** Hide the status and navigation bars: 0 = never, 1 = in landscape, 2 = always. */
     var fullScreen by mutableStateOf(1)
 
+    /** RetroVinyl record look (around the cover label): style, colour (ARGB) and a counter that changes with the photo. */
+    var recordStyle by mutableStateOf(RecordStyle.BLACK); private set
+    var recordColor by mutableIntStateOf(0xFFB3262E.toInt()); private set
+    var recordPhotoRev by mutableIntStateOf(0); private set
+    val hasRecordPhoto: Boolean get() = RecordPhoto.file(app).exists()
+
+    fun chooseRecordStyle(st: RecordStyle) {
+        recordStyle = st
+        save()
+    }
+
+    fun chooseRecordColor(argb: Int) {
+        recordColor = argb
+        recordStyle = RecordStyle.COLOR
+        save()
+    }
+
+    /** A picture from the gallery for the record (copied into the app). */
+    fun setRecordPhoto(uri: Uri) {
+        mainScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { RecordPhoto.import(app, uri) }.getOrDefault(false) }
+            if (!ok) { toast("Couldn't open that picture"); return@launch }
+            recordPhotoRev++
+            recordStyle = RecordStyle.PHOTO
+            save()
+        }
+    }
+
     /** Home-screen widget display: 0 = Small (no EQ/PL/ART/ML row), 1 = Medium. */
     var widgetLcd by mutableIntStateOf(1)
 
@@ -328,7 +356,10 @@ class PlayerController(private val app: Application) {
                 " (no bit-perfect at $khz kHz)" else " (phone offers no bit-perfect for this DAC)"
         )
         UsbAudio.note("route: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} ${UsbAudio.mixerText(mixer)}")
-        safeLoad(t) { if (bp) engine.loadBitPerfect(t.uri, dac, r.format) else engine.load(t.uri, dac) }
+        // above 48 kHz Android's EQ effect stutters on the DAC's mixer thread: RetroPlay's own engine + EQ instead
+        val own = !bp && tf.rate > 48000
+        if (own) UsbAudio.note("${tf.rate} Hz: RetroPlay engine with its own EQ")
+        safeLoad(t) { if (bp || own) engine.loadPcm(t.uri, dac, r.format, bitPerfect = bp) else engine.load(t.uri, dac) }
     }
 
     private fun clearRoute() {
@@ -436,8 +467,8 @@ class PlayerController(private val app: Application) {
             if (peqPreamp != 0f || n > 0) "Equalizer (parametric, $n filters)" else null
         }
         val inp = FidelityInput(
-            track = t, info = info, mode = outputMode, route = route, bitPerfect = engine.bitPerfect,
-            routed = engine.routedDevice, pcmDecoder = engine.pcmDecoder, pcmFloat = engine.pcmFloat,
+            track = t, info = info, mode = outputMode, route = route, bitPerfect = engine.bitPerfect, ownEngine = engine.ownEngine,
+            routed = engine.routedDevice, pcmDecoder = engine.pcmDecoder, pcmEncoding = engine.pcmEncoding,
             playerFormat = engine.playerFormat(), eq = eq, balance = balance,
         )
         fidelity = withContext(Dispatchers.IO) { Fidelity.report(app, audioManager, inp) }
@@ -1116,6 +1147,8 @@ class PlayerController(private val app: Application) {
             .putBoolean("showArt", showArt)
             .putBoolean("showOnLock", showOnLock)
             .putInt("fullScreen", fullScreen)
+            .putString("recStyle", recordStyle.name)
+            .putInt("recColor", recordColor)
             .putInt("widgetLcd", widgetLcd)
             .putInt("current", current)
             .putFloat("volume", volume)
@@ -1179,6 +1212,8 @@ class PlayerController(private val app: Application) {
             showArt = prefs.getBoolean("showArt", true)
             showOnLock = prefs.getBoolean("showOnLock", true)
             fullScreen = prefs.getInt("fullScreen", 1).coerceIn(0, 2)
+            recordStyle = runCatching { RecordStyle.valueOf(prefs.getString("recStyle", "BLACK")!!) }.getOrDefault(RecordStyle.BLACK)
+            recordColor = prefs.getInt("recColor", recordColor)
             eqMode = runCatching { EqMode.valueOf(prefs.getString("eqMode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC)
             ParamEq.fromJson(prefs.getString("peq", null))?.let { peq.clear(); peq.addAll(it) }
             peqPreamp = prefs.getFloat("peqPre", 0f)

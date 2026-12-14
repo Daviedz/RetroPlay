@@ -34,9 +34,10 @@ class FidelityInput(
     val mode: OutputMode,
     val route: UsbRoute?,
     val bitPerfect: Boolean,
+    val ownEngine: Boolean,       // RetroPlay's own engine + EQ (high-rate songs on a USB DAC)
     val routed: AudioDeviceInfo?,
     val pcmDecoder: String?,
-    val pcmFloat: Boolean?,
+    val pcmEncoding: Int?,        // RetroPlay engine: the decoder's output encoding
     val playerFormat: MediaFormat?,
     val eq: String?,              // the equalizer that is changing the sound, null = off or flat
     val balance: Float,
@@ -156,8 +157,7 @@ object Fidelity {
 
         // decoded PCM: the bit-perfect engine knows exactly; otherwise the decoder gives 16-bit for lossy files
         val decBits = when {
-            inp.pcmFloat == true -> "32-bit float"
-            inp.pcmFloat == false -> "16-bit"
+            inp.pcmEncoding != null -> UsbAudio.encodingName(inp.pcmEncoding)
             lossless && i!!.bits > 0 -> "${i.bits}-bit"
             else -> "16-bit"
         }
@@ -238,13 +238,14 @@ object Fidelity {
         val processing = if (bp) "None (volume, balance and EQ bypassed)" else buildList {
             add("Android mixer + phone volume")
             if (inp.balance != 0f) add("Balance")
-            inp.eq?.let { add(it) }
+            inp.eq?.let { add(if (inp.ownEngine) "$it by RetroPlay (FIR filter)" else it) }
             if (resampled && route == null) add("Resampling")
             if (bt) add("Bluetooth codec")
         }.joinToString(", ")
         val dspRows = listOf(
             "PCM format" to when {
                 bp -> UsbAudio.encodingName(route!!.encoding) + " integer, unchanged"
+                route != null && inp.ownEngine -> "32-bit float (RetroPlay engine → Android mixer) → " + UsbAudio.encodingName(route.encoding) + " to the DAC"
                 route != null -> "32-bit float (Android mixer) → " + UsbAudio.encodingName(route.encoding) + " to the DAC"
                 else -> "32-bit float (Android mixer)"
             },
@@ -252,6 +253,7 @@ object Fidelity {
             "Processing" to processing,
             "Output API" to when {
                 bp -> "AudioTrack, bit-perfect mixer (Android 14+)"
+                route != null && inp.ownEngine -> "RetroPlay engine (MediaCodec → float AudioTrack), DAC rate set with mixer attributes (Android 14+)"
                 route != null -> "MediaPlayer → AudioTrack, DAC rate set with mixer attributes (Android 14+)"
                 else -> "MediaPlayer → AudioTrack → Android mixer"
             },
@@ -296,7 +298,8 @@ object Fidelity {
             "USB device capability" to (usbDac?.let { usbCapability(am, it) } ?: "No USB DAC connected"),
         )
 
-        val modeRow = "Audio output mode" to inp.mode.label
+        val modeRow = "Audio output mode" to inp.mode.label +
+            if (inp.mode == OutputMode.BIT_PERFECT && route != null && !bp) " (not offered → original rate)" else ""
         return FidelityReport(
             score.coerceIn(5, 100), title, chip, note,
             listOf(

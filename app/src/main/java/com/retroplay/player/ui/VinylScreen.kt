@@ -2,6 +2,14 @@ package com.retroplay.player.ui
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.input.pointer.pointerInput
+import com.retroplay.player.player.RecordPhoto
+import com.retroplay.player.player.RecordStyle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -101,7 +109,7 @@ import kotlin.math.min
  * PL / EQ / AUDIO OUT open glass panels over the record; LYRICS, the library (ML) and SKIN open as in the other skins.
  */
 
-private enum class VinylPanel { NONE, MENU, PL, EQ, AUDIO }
+private enum class VinylPanel { NONE, MENU, PL, EQ, AUDIO, RECORD }
 
 private val V_WHITE = Color(0xFFF0F4FC)
 private val V_DIM = Color(0xFFA0B2D2)
@@ -177,6 +185,27 @@ fun VinylScreen(c: PlayerController) {
         }
     }
 
+    // The record around the label: black, the cover blurred, a colour, or the user's own photo (grooves on top)
+    val style = c.recordStyle
+    val photo by produceState<ImageBitmap?>(null, c.recordPhotoRev, style) {
+        value = if (style == RecordStyle.PHOTO) withContext(Dispatchers.IO) { runCatching { RecordPhoto.load(ctx)?.asImageBitmap() }.getOrNull() } else null
+    }
+    val coverBlur = remember(label, style) {
+        if (style != RecordStyle.BLUR) null else label?.let {
+            runCatching {
+                val b = Bitmap.createScaledBitmap(it.asAndroidBitmap(), 30, 30, true)
+                Bitmap.createScaledBitmap(b, 180, 180, true).asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bg = when (style) {
+        RecordStyle.BLACK -> null
+        RecordStyle.BLUR -> coverBlur?.let { RecordBg(image = it) }
+        RecordStyle.COLOR -> RecordBg(color = Color(c.recordColor))
+        RecordStyle.PHOTO -> photo?.let { RecordBg(image = it, sharp = true) }
+    }
+    val openRecord = { panel = VinylPanel.RECORD }
+
     // Record spin: 33 1/3 rpm while playing, stops where it is on pause
     val playing = c.playState == PlayState.PLAYING
     val spin = remember { mutableFloatStateOf(0f) }
@@ -203,7 +232,7 @@ fun VinylScreen(c: PlayerController) {
     val onRecord by animateFloatAsState(if (playing) 1f else 0f, tween(900), label = "arm")
     val armDeg = arm.rest + (arm.start + (arm.end - arm.start) * frac - arm.rest) * onRecord
     // Full-screen windows (panels, lyrics, library, search) float over the blurred player
-    val covered = panel != VinylPanel.NONE || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
+    val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
     else Modifier.safeDrawingPadding()
 
@@ -218,7 +247,7 @@ fun VinylScreen(c: PlayerController) {
                         val r = min(maxHeight.value * 0.44f, maxWidth.value / 2.75f).dp
                         val cx = maxWidth / 2 - r * 0.23f
                         val cy = maxHeight / 2 + r * 0.03f
-                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg)
+                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord)
                         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MenuButton { toggle(VinylPanel.MENU) }
                             LibraryButton(c)
@@ -254,7 +283,7 @@ fun VinylScreen(c: PlayerController) {
                 val cy = maxWidth * 0.05f + r
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().height(cy + r * 1.14f)) {
-                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg)
+                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord)
                         // Top-right corner, off the record and above the counterweight (beside the camera, not under it)
                         Row(
                             Modifier.align(Alignment.TopEnd).padding(top = statusTop + 10.dp, end = 14.dp),
@@ -281,8 +310,9 @@ fun VinylScreen(c: PlayerController) {
         }
       }
       val othersOpen = c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
-      if (panel != VinylPanel.NONE && !othersOpen) SkinOverlay(onDismiss = { panel = VinylPanel.NONE }) {
-          VinylPanelHost(c, panel) { panel = VinylPanel.NONE }
+      if (panel == VinylPanel.RECORD && !othersOpen) RecordStyleSheet(c, landscape) { panel = VinylPanel.NONE }
+      else if (panel != VinylPanel.NONE && !othersOpen) SkinOverlay(onDismiss = { panel = VinylPanel.NONE }) {
+          VinylPanelHost(c, panel, { panel = VinylPanel.NONE }, openRecord)
       }
     }
 }
@@ -290,9 +320,10 @@ fun VinylScreen(c: PlayerController) {
 // ====================================================================== panels
 
 @Composable
-private fun BoxScope.VinylPanelHost(c: PlayerController, panel: VinylPanel, close: () -> Unit) {
+private fun BoxScope.VinylPanelHost(c: PlayerController, panel: VinylPanel, close: () -> Unit, openRecord: () -> Unit) {
     when (panel) {
-        VinylPanel.MENU -> VinylMenuWindow(c, close)
+        VinylPanel.MENU -> VinylMenuWindow(c, close, openRecord)
+        VinylPanel.RECORD -> Unit
         VinylPanel.PL -> PlaylistWindow(c, Modifier.fillMaxSize(), onClose = close)
         VinylPanel.EQ -> EqWindow(c, onClose = close, modifier = Modifier.fillMaxSize(), fill = true)
         VinylPanel.AUDIO -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { AudioOutWindow(c, close) }
@@ -321,6 +352,76 @@ private fun AudioOutWindow(c: PlayerController, close: () -> Unit) {
     }
 }
 
+private val RECORD_COLORS = longArrayOf(
+    0xFFB3262E, 0xFFD9822B, 0xFFC9A227, 0xFF1F7A5C, 0xFF167C8C, 0xFF2A4FA8,
+    0xFF2C3E7A, 0xFF6B3FA0, 0xFFC2477E, 0xFF6E4A2F, 0xFF6A7080, 0xFFD8DCE4,
+)
+
+/**
+ * Record style, as a small sheet at the bottom (portrait) or bottom right (landscape) so the record stays in view
+ * and every change shows on it at once. Opened from the menu or by a long press on the record.
+ */
+@Composable
+private fun BoxScope.RecordStyleSheet(c: PlayerController, landscape: Boolean, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) c.setRecordPhoto(uri)
+    }
+    val choosePhoto = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } })   // a tap outside closes
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier
+            .align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
+            .then(if (landscape) Modifier.fillMaxWidth(0.5f) else Modifier.fillMaxWidth())
+            .navigationBarsPadding()
+            .padding(10.dp)
+            .clip(shape)
+            .background(Color(0xFF0A1226).copy(alpha = 0.90f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "RECORD STYLE", color = V_GOLD.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp, modifier = Modifier.weight(1f),
+            )
+            Glass(30.dp, onClick = close) { Text("✕", color = V_WHITE, fontSize = 13.sp) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RecordStyle.entries.forEach { st ->
+                Pill(st.label, c.recordStyle == st, Modifier.weight(1f)) {
+                    if (st == RecordStyle.PHOTO && !c.hasRecordPhoto) choosePhoto() else c.chooseRecordStyle(st)
+                }
+            }
+        }
+        Text("Colour", color = V_DIM, fontSize = 12.sp)
+        RECORD_COLORS.toList().chunked(6).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                row.forEach { v ->
+                    val col = Color(v)
+                    val on = c.recordStyle == RecordStyle.COLOR && c.recordColor == v.toInt()
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(col, CircleShape)
+                            .border(if (on) 3.dp else 1.dp, if (on) V_GOLD else Color.White.copy(alpha = 0.30f), CircleShape)
+                            .clickable { c.chooseRecordColor(v.toInt()) },
+                    )
+                }
+            }
+        }
+        Pill(if (c.hasRecordPhoto) "CHOOSE ANOTHER PHOTO…" else "CHOOSE A PHOTO…", false, Modifier.fillMaxWidth()) { choosePhoto() }
+        Text(
+            "My photo fills the whole record; the other styles keep the album cover in the middle. Long-press the record to open this.",
+            color = V_DIM.copy(alpha = 0.8f), fontSize = 11.sp,
+        )
+    }
+}
+
 // ====================================================================== pieces
 
 @Composable
@@ -341,7 +442,7 @@ private fun MenuButton(open: () -> Unit) {
  * left out (the buttons are on the player). Ticked options stay open so the change shows; other items close it.
  */
 @Composable
-private fun VinylMenuWindow(c: PlayerController, close: () -> Unit) {
+private fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: () -> Unit) {
     val s = LocalSkin.current
     val a = LocalActions.current
     val sections = listOf(
@@ -350,6 +451,7 @@ private fun VinylMenuWindow(c: PlayerController, close: () -> Unit) {
         "OPTIONS" to optionsMenu(c),
         "VIEW" to listOf(
             MenuItem("Lyrics") { c.openLyrics() },
+            MenuItem("Record style: ${c.recordStyle.label}") { openRecord() },
             MenuItem("Visualizer: ${if (c.hasVisPermission) c.visMode.label else "needs permission"}") {
                 if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode()
             },
@@ -370,8 +472,8 @@ private fun VinylMenuWindow(c: PlayerController, close: () -> Unit) {
                             .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                m.action()
                                 if (m.checked == null) close()
+                                m.action()
                             }
                             .padding(start = if (sub) 28.dp else 8.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -587,15 +689,23 @@ private fun DrawScope.drawVinylBackground(haze: ImageBitmap?) {
 private fun Deck(
     modifier: Modifier, cx: Dp, cy: Dp, r: Dp, arm: ArmSetup,
     art: ImageBitmap?, spin: () -> Float, armDeg: Float,
+    bg: RecordBg? = null, onLongPress: () -> Unit = {},
 ) {
     val rPx = with(androidx.compose.ui.platform.LocalDensity.current) { r.roundToPx() }
     val disc by produceState(synchronized(recordCache) { recordCache[rPx] }, rPx) {
         if (value == null) value = withContext(Dispatchers.Default) { recordBitmap(rPx) }
     }
-    Canvas(modifier) {
+    val picture = bg?.sharp == true
+    val gKey = if (picture) -rPx else rPx
+    val grooves by produceState(synchronized(grooveCache) { grooveCache[gKey] }, gKey, bg != null) {
+        if (value == null && bg != null) value = withContext(Dispatchers.Default) { grooveBitmap(rPx, picture) }
+    }
+    val longPress by androidx.compose.runtime.rememberUpdatedState(onLongPress)
+    Canvas(modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { longPress() }) }) {
         val c = Offset(cx.toPx(), cy.toPx())
         val rp = r.toPx()
-        drawRecord(c, rp, art, spin(), disc)
+        if (bg != null && grooves != null) drawCustomRecord(c, rp, art, spin(), bg, grooves!!)
+        else drawRecord(c, rp, art, spin(), disc)
         drawTonearm(c, rp / 470f, arm, armDeg)
     }
 }
@@ -743,10 +853,98 @@ internal fun recordBitmap(rPx: Int): ImageBitmap {
     return img
 }
 
+/** What fills the record around the label in the custom styles: a picture (turns with the record) or a colour. */
+private class RecordBg(val image: ImageBitmap? = null, val color: Color? = null, val sharp: Boolean = false)
+
+private val grooveCache = HashMap<Int, ImageBitmap>()
+
+/**
+ * The grooves of [recordBitmap] as a see-through layer (dark rings, the two reflections, the edge), laid over a
+ * colour or picture so the record still looks like vinyl. Made once per size.
+ */
+internal fun grooveBitmap(rPx: Int, picture: Boolean = false): ImageBitmap {
+    val key = if (picture) -rPx else rPx
+    synchronized(grooveCache) { grooveCache[key]?.let { return it } }
+    val dim = rPx * 2 + 2
+    val px = IntArray(dim * dim)
+    val k = 212f / rPx
+    val ctr = dim / 2f
+    val lr = rPx * 0.44f
+    for (y in 0 until dim) {
+        val dy = y + 0.5f - ctr
+        for (x in 0 until dim) {
+            val dx = x + 0.5f - ctr
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d > rPx + 1 || d < lr - 1) continue          // (picture disc: the middle stays clear too)
+            val dk = d * k
+            var dark: Float
+            var light = 0f
+            when {
+                d < lr + 3f / k -> dark = if (picture) 0.12f else 0.85f    // label edge
+                d < lr + 8f / k -> dark = if (picture) 0.10f else 0.40f    // run-out (smooth)
+                d > rPx - 2.5f / k -> dark = 0.75f             // dark edge
+                else -> {
+                    var g = 26f + 7f * kotlin.math.sin(dk * 2.2f) + 4f * kotlin.math.sin(dk * 0.41f)
+                    if (dk.toInt() % 24 < 2) g -= 12f
+                    dark = 0.58f - 0.42f * ((g - 7f) / 30f).coerceIn(0f, 1f)
+                    val ang = Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()).toFloat()
+                    val s1 = 1f - kotlin.math.abs(ang + 140f) / 26f
+                    val s2 = 1f - kotlin.math.abs(ang - 38f) / 26f
+                    val sh = (s1.coerceAtLeast(0f) * 80f + s2.coerceAtLeast(0f) * 60f) * (0.4f + 0.6f * d / rPx)
+                    light = (sh / 255f * 0.6f).coerceIn(0f, 0.5f)
+                    dark *= 1f - light
+                }
+            }
+            // one pixel that darkens by "dark" and lightens by "light": alpha = both, grey level = light share
+            val a = (dark + light).coerceAtMost(1f)
+            val edge = (rPx + 0.5f - d).coerceIn(0f, 1f)
+            val l = if (a > 0f) light / a else 0f
+            val alpha = (a * edge * 255).toInt().coerceIn(0, 255)
+            val r = (l * 235).toInt(); val gr = (l * 242).toInt(); val b = (l * 255).toInt()
+            px[y * dim + x] = (alpha shl 24) or (r shl 16) or (gr shl 8) or b
+        }
+    }
+    val img = Bitmap.createBitmap(px, dim, dim, Bitmap.Config.ARGB_8888).asImageBitmap()
+    synchronized(grooveCache) { grooveCache[key] = img }
+    return img
+}
+
+private fun DrawScope.drawCustomRecord(c: Offset, r: Float, art: ImageBitmap?, spin: Float, bg: RecordBg, grooves: ImageBitmap) {
+    drawCircle(Color.Black.copy(alpha = 0.35f), r * 1.05f, c + Offset(r * 0.03f, r * 0.05f))
+    val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
+    rotate(spin, c) {
+        clipPath(disc) {
+            val img = bg.image
+            if (img != null) {
+                val side = min(img.width, img.height)
+                drawImage(
+                    img, IntOffset((img.width - side) / 2, (img.height - side) / 2), IntSize(side, side),
+                    IntOffset((c.x - r).toInt(), (c.y - r).toInt()), IntSize((r * 2).toInt() + 1, (r * 2).toInt() + 1),
+                    filterQuality = if (bg.sharp) FilterQuality.High else FilterQuality.Low,
+                )
+            } else {
+                val col = bg.color ?: Color(0xFF15171C)
+                drawCircle(Brush.radialGradient(listOf(col, col.copy(red = col.red * 0.72f, green = col.green * 0.72f, blue = col.blue * 0.72f)), c, r), r, c)
+            }
+        }
+    }
+    drawImage(grooves, Offset(c.x - grooves.width / 2f, c.y - grooves.height / 2f), alpha = if (bg.sharp) 0.8f else 1f)
+    if (bg.sharp) {
+        // own photo = a picture disc: the photo fills the whole record, no cover label; just the spindle
+        drawCircle(Color(0xFFDDE2EA), r * 0.024f, c)
+        drawCircle(Color(0xFF555A66), r * 0.024f, c, style = Stroke(1f.coerceAtLeast(r / 400f)))
+    } else drawLabel(c, r, art, spin)
+}
+
 private fun DrawScope.drawRecord(c: Offset, r: Float, art: ImageBitmap?, spin: Float, disc: ImageBitmap?) {
     drawCircle(Color.Black.copy(alpha = 0.35f), r * 1.05f, c + Offset(r * 0.03f, r * 0.05f))
     if (disc != null) drawImage(disc, Offset(c.x - disc.width / 2f, c.y - disc.height / 2f))
     else drawCircle(Color(0xFF15171C), r, c)
+    drawLabel(c, r, art, spin)
+}
+
+/** The label (album cover, turning with the record), its rim and the spindle. */
+private fun DrawScope.drawLabel(c: Offset, r: Float, art: ImageBitmap?, spin: Float) {
     val px = 1f.coerceAtLeast(r / 400f)
     // label = album cover, filling the circle, turning with the record
     val lr = r * 0.44f

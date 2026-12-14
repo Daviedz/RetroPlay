@@ -29,13 +29,15 @@ class AudioEngine(private val ctx: Context) {
     private var visWanted = false
 
     /** The current track goes through the bit-perfect path (no volume / balance / EQ). */
-    val bitPerfect: Boolean get() = pcm != null
+    val bitPerfect: Boolean get() = pcm?.bitPerfect == true
+    /** The current track goes through RetroPlay's own engine with its own EQ (high-rate songs on a USB DAC). */
+    val ownEngine: Boolean get() = pcm?.bitPerfect == false
 
     /** For the fidelity page: where the audio is going now, and the bit-perfect engine's decoder. */
     val routedDevice: AudioDeviceInfo?
         get() = try { pcm?.routedDevice ?: player?.routedDevice } catch (_: Exception) { null }
     val pcmDecoder: String? get() = pcm?.decoderName
-    val pcmFloat: Boolean? get() = pcm?.decodesFloat
+    val pcmEncoding: Int? get() = pcm?.decodedEncoding
 
     /** MediaPlayer's audio track format (used for internet radio, whose format is only known once it plays). */
     fun playerFormat(): android.media.MediaFormat? = try {
@@ -83,15 +85,19 @@ class AudioEngine(private val ctx: Context) {
         p.prepareAsync()
     }
 
-    /** Bit-perfect playback to a USB DAC that was switched to [rate] / [encoding] (see UsbAudio). */
-    fun loadBitPerfect(uri: Uri, device: AudioDeviceInfo, format: android.media.AudioFormat) {
+    /**
+     * RetroPlay's own engine to a USB DAC that was switched to [format] (see UsbAudio): bit-perfect, or (bitPerfect =
+     * false) with RetroPlay's own EQ and balance, for high-rate songs in "original sample rate" mode.
+     */
+    fun loadPcm(uri: Uri, device: AudioDeviceInfo, format: android.media.AudioFormat, bitPerfect: Boolean) {
         releasePcm()
         prepared = false
         try { player?.reset() } catch (_: Exception) {}
         setVisualizer(false)
         eq?.let { try { it.enabled = false } catch (_: Exception) {} }
+        dyn?.let { try { it.enabled = false } catch (_: Exception) {} }
         val e = PcmEngine(
-            ctx, attributes, uri, device, format,
+            ctx, attributes, uri, device, format, bitPerfect,
             onPrepared = { prepared = true; onPrepared?.invoke() },
             onCompletion = { onCompletion?.invoke() },
             onError = { msg -> prepared = false; onError?.invoke(msg) },
@@ -134,7 +140,7 @@ class AudioEngine(private val ctx: Context) {
 
     /** Balance. Ignored in bit-perfect mode (it would change the samples). */
     fun setVolume(left: Float, right: Float) {
-        if (pcm != null) return
+        pcm?.let { it.setGains(left, right); return }
         try { player?.setVolume(left, right) } catch (_: Exception) {}
     }
 
@@ -149,9 +155,10 @@ class AudioEngine(private val ctx: Context) {
      * Phones without DynamicsProcessing (before Android 9, or if it fails) use the platform Equalizer (about 5 bands).
      */
     fun applyEqCurve(enabled: Boolean, preampDb: Float, curve: (Float) -> Float) {
-        if (pcm != null) {                       // bit-perfect: nothing may touch the samples
+        pcm?.let { p ->                          // RetroPlay's own engine: no Android effect on the way
             eq?.let { try { it.enabled = false } catch (_: Exception) {} }
             dyn?.let { try { it.enabled = false } catch (_: Exception) {} }
+            p.setEq(enabled, preampDb, curve)     // bit-perfect: ignored, nothing may touch the samples
             return
         }
         if (android.os.Build.VERSION.SDK_INT >= 28 && !dynFailed) {
