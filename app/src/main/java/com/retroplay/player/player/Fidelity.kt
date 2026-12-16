@@ -171,6 +171,11 @@ object Fidelity {
         val note: String
         when {
             bp -> { title = "Bit-Perfect"; note = "Exact audio sent to DAC" }
+            route != null && route.decim > 1 -> {
+                score -= 8 + (if (inp.eq != null) 5 else 0)
+                title = "RetroPlay Resampled"
+                note = "$khzSrc → $khzOut kHz by RetroPlay (the DAC does not take $khzSrc kHz)"
+            }
             route != null -> {
                 score -= 5 + (if (inp.eq != null) 5 else 0)
                 title = "Original Rate"
@@ -225,6 +230,10 @@ object Fidelity {
 
         // ---- Resampler
         val resRows = when {
+            route != null && route.decim > 1 -> listOf(
+                "Type" to "RetroPlay: linear-phase low-pass (flat to 20 kHz) + every ${route.decim}th sample, $khzSrc → $khzOut kHz",
+                "Quality" to "Exact ${route.decim}:1 ratio; nothing in the audible range is changed",
+            )
             route != null -> listOf("Type" to "None", "Quality" to "Not needed: the DAC runs at $khzOut kHz")
             srcRate <= 0 -> listOf("Type" to "Android's mixer (if needed)", "Quality" to "Unknown: the stream's rate is not known yet")
             !resampled -> listOf("Type" to "None", "Quality" to "Not needed: the song is already $khzOut kHz")

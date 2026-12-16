@@ -41,6 +41,7 @@ class PcmEngine(
     private val device: AudioDeviceInfo,
     private val outFormat: AudioFormat,        // the DAC mode exactly as offered (rate, encoding, channel mask)
     val bitPerfect: Boolean,
+    val decim: Int = 1,                         // 1.15.1: 2 / 4 = the song is 2x / 4x the DAC rate (88.2 / 176.4 -> 44.1 kHz)
     private val onPrepared: () -> Unit,
     private val onCompletion: () -> Unit,
     private val onError: (String) -> Unit,
@@ -48,6 +49,7 @@ class PcmEngine(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var extractor: MediaExtractor? = null
+    private var flac: FlacReader? = null          // 1.15.2: FLAC above 16 bits is read by RetroPlay (Android's extractor gives 16-bit)
     private var codec: MediaCodec? = null
     private var track: AudioTrack? = null
     private var thread: Thread? = null
@@ -61,7 +63,10 @@ class PcmEngine(
 
     private val outRate = outFormat.sampleRate
     private val outEncoding = if (bitPerfect) outFormat.encoding else AudioFormat.ENCODING_PCM_FLOAT
-    private val eq: FirEq? = if (bitPerfect) null else FirEq(outRate)
+    private val inRate = outRate * decim                  // the song's own rate
+    private val eq: FirEq? = if (bitPerfect) null else
+        if (decim > 1) FirEq(inRate, 20000f, outRate / 2f) else FirEq(outRate)
+    private var decPhase = 0
 
     /** Processed mode only: the equalizer curve and the balance gains. */
     fun setEq(on: Boolean, preampDb: Float, curve: (Float) -> Float) { eq?.setSpec(on, preampDb, curve) }
@@ -106,7 +111,8 @@ class PcmEngine(
         try { codec?.stop() } catch (_: Exception) {}
         try { codec?.release() } catch (_: Exception) {}
         try { extractor?.release() } catch (_: Exception) {}
-        track = null; codec = null; extractor = null
+        try { flac?.close() } catch (_: Exception) {}
+        track = null; codec = null; extractor = null; flac = null
     }
 
     // ---------------------------------------------------------------- worker
@@ -139,12 +145,19 @@ class PcmEngine(
     private var inChannels = 2
 
     private fun open() {
-        val ex = MediaExtractor().also { extractor = it }
-        ex.setDataSource(ctx, uri, null)
+        val fr = try { FlacReader.open(ctx, uri) } catch (e: Exception) { UsbAudio.note("FLAC reader: can't read the file", e); null }
+        if (fr != null && fr.bits > 16) flac = fr else fr?.close()
         var fmt: MediaFormat? = null
-        for (i in 0 until ex.trackCount) {
-            val f = ex.getTrackFormat(i)
-            if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { ex.selectTrack(i); fmt = f; break }
+        if (flac == null) {
+            val ex = MediaExtractor().also { extractor = it }
+            ex.setDataSource(ctx, uri, null)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { ex.selectTrack(i); fmt = f; break }
+            }
+        } else {
+            fmt = flac!!.mediaFormat()
+            UsbAudio.note("FLAC ${flac!!.bits}-bit ${flac!!.rate} Hz: RetroPlay reads the frames, Android's FLAC decoder gives float (all ${flac!!.bits} bits)")
         }
         fmt ?: error("no audio track")
         durationMs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0
@@ -156,7 +169,8 @@ class PcmEngine(
         raw = mime == MediaFormat.MIMETYPE_AUDIO_RAW
         val rawEnc = encOf(fmt)
         if (!raw && outEncoding != AudioFormat.ENCODING_PCM_16BIT) fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
-        val c = MediaCodec.createDecoderByType(mime).also { codec = it }
+        val c = ((if (flac != null) try { MediaCodec.createByCodecName("c2.android.flac.decoder") } catch (_: Exception) { null } else null)
+            ?: MediaCodec.createDecoderByType(mime)).also { codec = it }
         decoderName = try { c.name } catch (_: Exception) { null }
         c.configure(fmt, null, null, 0)
         c.start()
@@ -171,12 +185,13 @@ class PcmEngine(
             .setAudioAttributes(attrs)
             .setAudioFormat(af)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(min * 2, outRate / (if (bitPerfect) 4 else 2) * 2 * outBytes))   // ~250 / 500 ms
+            .setBufferSizeInBytes(maxOf(min * 2, outRate / (if (bitPerfect) 4 else 1) * 2 * outBytes))   // ~250 ms / 1 s (1.15.1: was 500 ms)
             .build()
         if (t.state != AudioTrack.STATE_INITIALIZED) { t.release(); error("DAC refused ${outRate} Hz") }
         t.setPreferredDevice(device)
         track = t
-        UsbAudio.note("${if (bitPerfect) "bit-perfect" else "own engine + EQ"} open: ${outRate} Hz ${UsbAudio.encodingName(outEncoding)}, decoder ${UsbAudio.encodingName(inEnc)}${if (raw) " (raw PCM)" else ""}, ch $inChannels")
+        UsbAudio.note("${if (bitPerfect) "bit-perfect" else "own engine + EQ"} open: ${if (decim > 1) "$inRate Hz / $decim -> " else ""}${outRate} Hz ${UsbAudio.encodingName(outEncoding)}, decoder ${UsbAudio.encodingName(inEnc)}${if (raw) " (raw PCM)" else ""}, ch $inChannels, " +
+            "decoder $decoderName, track buffer ${t.bufferSizeInFrames} frames (${t.bufferSizeInFrames * 1000L / outRate} ms), track rate ${t.sampleRate}")
     }
 
     private var outBuf: ByteBuffer = ByteBuffer.allocateDirect(65536).order(ByteOrder.LITTLE_ENDIAN)
@@ -185,21 +200,48 @@ class PcmEngine(
 
     private fun loop() {
         val c = codec!!
-        val ex = extractor!!
+        val ex = extractor
+        val fl = flac
         val t = track!!
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
         var completed = false
+        var statAt = System.nanoTime()
+        var lastUnder = 0
         while (!quit) {
+            // 1.15.1 diagnostics: dropouts (AudioTrack underruns) with how far ahead RetroPlay was and its slowest steps
+            val nowNs = System.nanoTime()
+            if (nowNs - statAt > 2_000_000_000L && prepared) {
+                statAt = nowNs
+                val under = try { t.underrunCount } catch (_: Exception) { 0 }
+                val head = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                val aheadMs = (framesWritten - head).coerceAtLeast(0) * 1000 / outRate
+                if (under != lastUnder) {
+                    UsbAudio.note("DROPOUT x${under - lastUnder} at ${positionMs / 1000} s: buffered ${aheadMs} ms, slowest decode ${maxDecUs / 1000} ms, " +
+                        "slowest EQ ${maxEqUs / 1000} ms, slowest write wait ${maxWaitUs / 1000} ms, routed to ${routedDevice?.productName} " +
+                        "(track ${t.sampleRate} Hz, playing=${t.playState == AudioTrack.PLAYSTATE_PLAYING})")
+                    lastUnder = under
+                }
+                if (playing) statCount++
+                if (playing && statCount % 15 == 1L)
+                    UsbAudio.fileOnly("status at ${positionMs / 1000} s: buffered ${aheadMs} ms, underruns $under, slowest decode ${maxDecUs / 1000} ms, EQ ${maxEqUs / 1000} ms, write wait ${maxWaitUs / 1000} ms")
+                maxDecUs = 0; maxEqUs = 0; maxWaitUs = 0
+            }
             val req = seekReq.getAndSet(-1)
             if (req >= 0) {
                 try { t.pause(); t.flush() } catch (_: Exception) {}
                 c.flush()
                 eq?.reset()
-                ex.seekTo(req * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                val at = (ex.sampleTime.takeIf { it >= 0 } ?: (req * 1000)) / 1000
-                skipFrames = ((req - at).coerceAtLeast(0) * outRate / 1000)
+                val at = if (fl != null) {
+                    fl.seekTo(req * 1000)
+                    fl.sampleTimeUs / 1000
+                } else {
+                    ex!!.seekTo(req * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    (ex.sampleTime.takeIf { it >= 0 } ?: (req * 1000)) / 1000
+                }
+                skipFrames = ((req - at).coerceAtLeast(0) * inRate / 1000)
+                decPhase = 0
                 baseMs = req
                 framesWritten = 0
                 inputDone = false; outputDone = false; completed = false
@@ -220,17 +262,33 @@ class PcmEngine(
                 val ii = c.dequeueInputBuffer(5000)
                 if (ii >= 0) {
                     val buf = c.getInputBuffer(ii)!!
-                    val n = ex.readSampleData(buf, 0)
-                    if (n < 0) {
-                        c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputDone = true
+                    if (fl != null) {
+                        buf.clear()
+                        val n = fl.readSampleData(buf)
+                        if (n < 0) {
+                            c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                            if (fl.resyncs > 0) UsbAudio.note("FLAC reader: ${fl.resyncs} damaged spot(s) passed over")
+                        } else {
+                            c.queueInputBuffer(ii, 0, n, fl.sampleTimeUs, 0)
+                            fl.advance()
+                        }
                     } else {
-                        c.queueInputBuffer(ii, 0, n, ex.sampleTime, 0)
-                        ex.advance()
+                        val n = ex!!.readSampleData(buf, 0)
+                        if (n < 0) {
+                            c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            c.queueInputBuffer(ii, 0, n, ex.sampleTime, 0)
+                            ex.advance()
+                        }
                     }
                 }
             }
+            val d0 = System.nanoTime()
             val oi = c.dequeueOutputBuffer(info, 5000)
+            val dd = (System.nanoTime() - d0) / 1000
+            if (oi >= 0 && dd > maxDecUs) maxDecUs = dd
             when {
                 oi >= 0 -> {
                     val ob = c.getOutputBuffer(oi)
@@ -240,7 +298,7 @@ class PcmEngine(
                     }
                     c.releaseOutputBuffer(oi, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                        eq?.flush { b, n -> writeFloats(b, n, t) }
+                        eq?.flush { b, n -> writeOut(b, n, t) }
                         outputDone = true
                     }
                 }
@@ -248,8 +306,8 @@ class PcmEngine(
                     val f = c.outputFormat
                     if (!raw) inEnc = encOf(f)
                     if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) inChannels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE) && f.getInteger(MediaFormat.KEY_SAMPLE_RATE) != outRate)
-                        UsbAudio.note("decoder rate ${f.getInteger(MediaFormat.KEY_SAMPLE_RATE)} != DAC $outRate")
+                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE) && f.getInteger(MediaFormat.KEY_SAMPLE_RATE) != inRate)
+                        UsbAudio.note("decoder rate ${f.getInteger(MediaFormat.KEY_SAMPLE_RATE)} != expected $inRate")
                 }
             }
         }
@@ -301,6 +359,10 @@ class PcmEngine(
     }
 
     private var fBuf = FloatArray(8192)
+    @Volatile private var maxDecUs = 0L
+    @Volatile private var maxEqUs = 0L
+    @Volatile private var maxWaitUs = 0L
+    private var statCount = 0L
 
     /** Processed mode: decoder frames -> stereo float -> RetroPlay's EQ + balance -> float track. */
     private fun processAndWrite(src: ByteBuffer, t: AudioTrack, e: FirEq) {
@@ -323,18 +385,39 @@ class PcmEngine(
                 b[2 * (f - first) + k] = readF(src, idx)
             }
         }
-        e.process(b, cnt) { o, n -> writeFloats(o, n, t) }
+        val e0 = System.nanoTime()
+        var w = 0L
+        e.process(b, cnt) { o, n -> val w0 = System.nanoTime(); writeOut(o, n, t); w += System.nanoTime() - w0 }
+        val eq = (System.nanoTime() - e0 - w) / 1000
+        if (eq > maxEqUs) maxEqUs = eq
+    }
+
+    private var dBuf = FloatArray(8192)
+
+    /** Filtered frames at the song's rate -> every decim-th frame (the low-pass in [FirEq] already removed what would fold back). */
+    private fun writeOut(o: FloatArray, frames: Int, t: AudioTrack) {
+        if (decim <= 1) { writeFloats(o, frames, t); return }
+        if (dBuf.size < frames * 2) dBuf = FloatArray(frames * 2)
+        var m = 0
+        for (f in 0 until frames) {
+            if (decPhase == 0) { dBuf[2 * m] = o[2 * f]; dBuf[2 * m + 1] = o[2 * f + 1]; m++ }
+            decPhase = (decPhase + 1) % decim
+        }
+        if (m > 0) writeFloats(dBuf, m, t)
     }
 
     private fun writeFloats(o: FloatArray, frames: Int, t: AudioTrack) {
         for (f in 0 until frames) { visRing[visPos] = o[2 * f]; visPos = (visPos + 1) and 1023 }
         var off = 0
         val total = frames * 2
+        val w0 = System.nanoTime()
         while (off < total && !quit && seekReq.get() < 0) {
             val n = t.write(o, off, total - off, AudioTrack.WRITE_NON_BLOCKING)
             if (n < 0) error("AudioTrack write $n")
             if (n == 0) Thread.sleep(5) else off += n
         }
+        val wu = (System.nanoTime() - w0) / 1000
+        if (wu > maxWaitUs) maxWaitUs = wu
         framesWritten += off / 2
         val now = System.nanoTime()
         if (now - visLast > 45_000_000L) { visLast = now; emitVis() }

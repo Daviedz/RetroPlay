@@ -40,7 +40,7 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
   - On Android 9 and newer the curve is applied through a 32-band equalizer, so it follows the curve closely. On older phones it's fitted onto however many bands the phone's built-in equalizer has.
 - **Audio output / USB DAC** (Options → Audio output): plug in a USB DAC (USB-C or through an OTG adapter) and choose a mode. The Options entry also shows the connected DAC's sample rates and bit depths and what the phone offers for it.
   - **Normal (Android mixer)**: the usual Android output.
-  - **USB DAC: original sample rate**: the DAC is switched to each song's own sample rate, so Android doesn't resample it. Volume, balance and the equalizer still work.
+  - **USB DAC: original sample rate**: the DAC is switched to each song's own sample rate, so Android doesn't resample it. Volume, balance and the equalizer still work. If the DAC doesn't take 88.2 or 176.4 kHz, RetroPlay converts those songs to 44.1 kHz itself (exact 2:1 / 4:1, flat to 20 kHz).
   - **USB DAC: bit-perfect**: the song's samples reach the DAC unchanged (no resampling, mixing, volume or effects). Needs Android 14 or newer, and a phone that offers bit-perfect for that DAC. The equalizer and balance are off in this mode and loudness is set on the DAC, so start with its volume low. The visualizer still works.
   - **Plug-in detection**: plugging the DAC in switches the song that's playing to it at once, at the same spot; unplugging pauses the music so it doesn't carry on out loud from the phone speaker. With "Use the USB DAC when plugged in" (on by default), a DAC plugged in while the output is Normal switches it to the last USB mode you used.
   - USB modes need Android 14 or newer. Internet radio always uses the normal output.
@@ -95,7 +95,8 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 ## Code map
 - `player/AudioEngine.kt` wraps MediaPlayer together with the equalizer (DynamicsProcessing, or the platform Equalizer on older phones) and Visualizer effects, all on one fixed audio session.
 - `player/UsbAudio.kt` finds the USB DAC and picks its mode with the Android 14 mixer-attributes API (`setPreferredMixerAttributes`, bit-perfect or default behaviour).
-- `player/PcmEngine.kt` is the bit-perfect player: MediaExtractor + MediaCodec decode to exact integer PCM (16, 24 or 32-bit) written to an AudioTrack routed to the DAC, with its own FFT for the visualizer.
+- `player/PcmEngine.kt` is the USB DAC player (bit-perfect, or with RetroPlay's own EQ for songs above 48 kHz): MediaExtractor + MediaCodec decode to exact PCM written to an AudioTrack routed to the DAC, with its own FFT for the visualizer.
+- `player/FlacReader.kt` finds the frames of FLAC files above 16 bits for Android's FLAC decoder (Android's own extractor gives apps only 16 bits); `player/FirEq.kt` is the FFT equalizer and the low-pass for the 88.2 / 176.4 → 44.1 kHz conversion.
 - `player/ParamEq.kt` holds the parametric EQ bands, presets and maths (RBJ Audio EQ Cookbook filters).
 - `player/MediaLibrary.kt` scans the phone's music and reads each song's kbps / kHz / channels / format.
 - `player/Lyrics.kt` fetches lyrics from lrclib.net; `player/Updater.kt` checks GitHub Releases and installs updates.
@@ -111,7 +112,8 @@ Get the latest signed APK from the [Releases page](https://github.com/Daviedz/Re
 Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow (`.github/workflows/release.yml`) build a signed APK and publish it as a release, which the in-app update check then finds.
 
 ## What's new
-- **1.15.0**: RetroVinyl record styles: black, cover blur, 12 colours, or your own photo filling the whole record (picture disc), grooves kept; long-press the record to change it. The RetroVinyl playlist shows covers instead of song lengths. USB DAC: songs above 48 kHz no longer stutter with the equalizer on (RetroPlay now applies the EQ and balance itself for them), and 24-bit FLAC is read in its real sample format.
+- **1.15.2**: USB DAC: 24-bit FLAC now really reaches the DAC in 24 bits (Android's FLAC extractor gave apps only 16; RetroPlay now reads the FLAC frames itself, checked bit-exact against each file's MD5). 88.2 and 176.4 kHz songs no longer stutter on DACs that don't take those rates: RetroPlay converts them to 44.1 kHz itself. Bigger buffer for hi-res songs (1 s), and the audio log is also kept in a file (Android/data/com.retroplay.player/files/audio-log.txt).
+- **1.15.0**: RetroVinyl record styles: black, cover blur, 12 colours, or your own photo filling the whole record (picture disc), grooves kept; long-press the record to change it. The RetroVinyl playlist shows covers instead of song lengths. USB DAC: songs above 48 kHz no longer stutter with the equalizer on (RetroPlay now applies the EQ and balance itself for them), .
 - **1.14.0**: Fidelity badge for every song (Hi-Res, Lossless, High Quality, Standard, Low, Live stream): under the album name in the Album Art window, under the seek bar in RetroVinyl. Tap it for the Audio Fidelity page: a 0-100 score card plus track info, decoder, resampler, DSP and output device (including the USB DAC's abilities). Internet radio now shows its format too. The empty visualizer no longer shows a striped band.
 - **1.13.1**: RetroVinyl: the tonearm lands on the outer groove at once when a song starts (it lagged at the record's edge before) and follows the song from there.
 - **1.13.0**: new RetroVinyl skin (turntable, portrait and landscape, full-screen see-through pages, its own widget). Full screen is now Off / On and covers portrait too, the camera strip included, in every skin. The Audio output and Help texts scroll.

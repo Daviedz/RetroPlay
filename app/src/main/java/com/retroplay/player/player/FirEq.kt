@@ -16,7 +16,9 @@ import kotlin.math.sin
  *
  * Not thread-safe except [setSpec] and the gains, which may be set from any thread.
  */
-class FirEq(rate: Int) {
+class FirEq(rate: Int, private val lowpassHz: Float = 0f, private val stopHz: Float = 0f) {
+    // 1.15.1: lowpassHz > 0 = the filter is also a low-pass (flat to lowpassHz, raised-cosine down to 0 at stopHz), used before
+    // RetroPlay drops samples to bring 88.2 / 176.4 kHz songs to 44.1 kHz (the DAC does not take those rates).
     private val n = if (rate > 100_000) 32768 else 16384   // ~6-12 Hz bins: enough for the 31 Hz band
     private val hop = n / 2                                   // new samples per block
     private val taps = n / 2 + 1                              // odd length -> linear phase
@@ -137,14 +139,21 @@ class FirEq(rate: Int) {
     private fun design(s: Spec?): Pair<FloatArray, FloatArray> {
         val hr = FloatArray(n)
         val hi = FloatArray(n)
-        if (s == null || !s.on) {
+        val eqOn = s != null && s.on
+        if (!eqOn && lowpassHz <= 0f) {
             hr[delay] = 1f                                     // a pure delay
         } else {
             val g = FloatArray(n)
             for (k in 0..n / 2) {
-                val f = (k * fs / n).coerceIn(20f, 20000f)      // hold the curve's ends below 20 Hz / above 20 kHz
-                val db = (s.curve(f) + s.preampDb).coerceIn(-24f, 24f)
-                val v = 10f.pow(db / 20f)
+                val fk = k * fs / n
+                val f = fk.coerceIn(20f, 20000f)                // hold the curve's ends below 20 Hz / above 20 kHz
+                val db = if (eqOn) (s!!.curve(f) + s.preampDb).coerceIn(-24f, 24f) else 0f
+                var v = 10f.pow(db / 20f)
+                if (lowpassHz > 0f) v *= when {
+                    fk <= lowpassHz -> 1f
+                    fk >= stopHz -> 0f
+                    else -> 0.5f + 0.5f * cos(PI * (fk - lowpassHz) / (stopHz - lowpassHz)).toFloat()
+                }
                 g[k] = v
                 if (k in 1 until n / 2) g[n - k] = v
             }

@@ -243,6 +243,8 @@ class PlayerController(private val app: Application) {
     }
 
     init {
+        UsbAudio.logFile = app.getExternalFilesDir(null)?.let { java.io.File(it, "audio-log.txt") }
+        UsbAudio.fileOnly("---- RetroPlay start " + try { app.packageManager.getPackageInfo(app.packageName, 0).versionName } catch (_: Exception) { "?" })
         hasVisPermission = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         restore()
@@ -340,10 +342,24 @@ class PlayerController(private val app: Application) {
         val bp = wantBp && mixer != null
         if (mixer == null) mixer = UsbAudio.pickMixer(audioManager, dac, tf, false)
         val khz = UsbAudio.khz(tf.rate)
+        // 1.15.1: 88.2 / 176.4 kHz songs when the DAC does not take those rates (the user's DAC: 44.1/48/96/192/384 only).
+        // Android's own resampling + EQ path stuttered; RetroPlay filters and drops samples to exactly 44.1 kHz instead.
+        if (mixer == null && tf.rate > 48000 && tf.rate % 44100 == 0) {
+            val d = tf.rate / 44100
+            val m44 = UsbAudio.pickMixer(audioManager, dac, tf.copy(rate = 44100), false)
+            if ((d == 2 || d == 4) && m44 != null && UsbAudio.apply(audioManager, engine.attributes, dac, m44)) {
+                val r = UsbRoute(dac, false, m44.format, decim = d)
+                route = r
+                setStatus("USB DAC 44.1 kHz (RetroPlay from $khz kHz)")
+                UsbAudio.note("route: ${t.title}: ${tf.rate} Hz ${tf.bits}-bit -> RetroPlay low-pass + 1/$d -> ${dac.productName} ${UsbAudio.mixerText(m44)}")
+                safeLoad(t) { engine.loadPcm(t.uri, dac, r.format, bitPerfect = false, decim = d) }
+                return
+            }
+        }
         if (mixer == null || !UsbAudio.apply(audioManager, engine.attributes, dac, mixer)) {
             clearRoute()
             setStatus("USB DAC, resampled ($khz kHz not offered)")
-            UsbAudio.note("no DAC mode for ${tf.rate} Hz ${tf.bits}-bit ${tf.mime}")
+            UsbAudio.note("no DAC mode for ${t.title}: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} (Android resamples, Android EQ)")
             safeLoad(t) { engine.load(t.uri, dac) }
             return
         }
@@ -355,7 +371,8 @@ class PlayerController(private val app: Application) {
             else "USB DAC $khz kHz original rate" + if (!wantBp) "" else if (UsbAudio.anyBitPerfect(audioManager, dac))
                 " (no bit-perfect at $khz kHz)" else " (phone offers no bit-perfect for this DAC)"
         )
-        UsbAudio.note("route: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} ${UsbAudio.mixerText(mixer)}")
+        UsbAudio.note("route: ${t.title}: ${tf.rate} Hz ${tf.bits}-bit ${tf.mime} -> ${dac.productName} ${UsbAudio.mixerText(mixer)}" +
+            (if (Build.VERSION.SDK_INT >= 34) try { audioManager.getPreferredMixerAttributes(engine.attributes, dac)?.let { " | in use: " + UsbAudio.mixerText(it) } ?: " | in use: none" } catch (_: Exception) { "" } else ""))
         // above 48 kHz Android's EQ effect stutters on the DAC's mixer thread: RetroPlay's own engine + EQ instead
         val own = !bp && tf.rate > 48000
         if (own) UsbAudio.note("${tf.rate} Hz: RetroPlay engine with its own EQ")
@@ -386,6 +403,7 @@ class PlayerController(private val app: Application) {
         dacId = id
         if (d != null) {
             UsbAudio.note("DAC connected: $dacName")
+            UsbAudio.fileOnly("DAC modes:\n" + UsbAudio.mixerReport(audioManager, d))
             if (dacAuto && outputMode == OutputMode.NORMAL && UsbAudio.supported) {
                 outputMode = lastUsbMode
                 save()

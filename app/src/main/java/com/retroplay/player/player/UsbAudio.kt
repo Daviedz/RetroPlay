@@ -28,6 +28,7 @@ data class UsbRoute(
     val device: AudioDeviceInfo,
     val bitPerfect: Boolean,
     val format: AudioFormat,       // the DAC mode exactly as the phone offered it (rate, encoding, channel mask)
+    val decim: Int = 1,            // 1.15.1: 2 / 4 = RetroPlay brings the song down to this rate (88.2 / 176.4 -> 44.1 kHz)
 ) {
     val rate: Int get() = format.sampleRate
     val encoding: Int get() = format.encoding
@@ -49,11 +50,32 @@ object UsbAudio {
      */
     private val ring = ArrayDeque<String>()
 
+    /** 1.15.1: the audio log is also kept in a file (Android/data/<app>/files/audio-log.txt), readable over USB / adb. */
+    @Volatile var logFile: java.io.File? = null
+
     fun note(msg: String, e: Throwable? = null) {
         if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e)
         val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + msg +
             (e?.let { " ($it)" } ?: "")
         synchronized(ring) { ring.addLast(line); while (ring.size > 80) ring.removeFirst() }
+        toFile(line)
+    }
+
+    /** A long text (e.g. the DAC's mode list) that goes to the log file only. */
+    fun fileOnly(msg: String) {
+        toFile(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + msg)
+    }
+
+    private fun toFile(line: String) {
+        val f = logFile ?: return
+        try {
+            synchronized(this) {
+                if (f.length() > 1_000_000) {
+                    val old = java.io.File(f.parentFile, "audio-log-old.txt"); old.delete(); f.renameTo(old)
+                }
+                f.appendText(java.text.SimpleDateFormat("yyyy-MM-dd ", java.util.Locale.US).format(java.util.Date()) + line + "\n")
+            }
+        } catch (_: Exception) {}
     }
 
     fun dump(): String = synchronized(ring) { ring.joinToString("\n") }

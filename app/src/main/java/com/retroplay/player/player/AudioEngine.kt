@@ -89,7 +89,7 @@ class AudioEngine(private val ctx: Context) {
      * RetroPlay's own engine to a USB DAC that was switched to [format] (see UsbAudio): bit-perfect, or (bitPerfect =
      * false) with RetroPlay's own EQ and balance, for high-rate songs in "original sample rate" mode.
      */
-    fun loadPcm(uri: Uri, device: AudioDeviceInfo, format: android.media.AudioFormat, bitPerfect: Boolean) {
+    fun loadPcm(uri: Uri, device: AudioDeviceInfo, format: android.media.AudioFormat, bitPerfect: Boolean, decim: Int = 1) {
         releasePcm()
         prepared = false
         try { player?.reset() } catch (_: Exception) {}
@@ -97,7 +97,7 @@ class AudioEngine(private val ctx: Context) {
         eq?.let { try { it.enabled = false } catch (_: Exception) {} }
         dyn?.let { try { it.enabled = false } catch (_: Exception) {} }
         val e = PcmEngine(
-            ctx, attributes, uri, device, format, bitPerfect,
+            ctx, attributes, uri, device, format, bitPerfect, decim,
             onPrepared = { prepared = true; onPrepared?.invoke() },
             onCompletion = { onCompletion?.invoke() },
             onError = { msg -> prepared = false; onError?.invoke(msg) },
