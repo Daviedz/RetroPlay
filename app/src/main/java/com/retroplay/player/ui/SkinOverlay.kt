@@ -30,7 +30,7 @@ fun SkinOverlay(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit)
             Modifier
                 .fillMaxSize()
                 // Blur needs Android 12+; on older phones the overlay is nearly solid instead
-                .background(Color(0xFF0A1226).copy(alpha = if (Build.VERSION.SDK_INT >= 31) 0.50f else 0.90f))
+                .background(s.overlay.copy(alpha = if (Build.VERSION.SDK_INT >= 31) 0.50f else 0.90f))
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } } // keep touches off the player
                 .safeDrawingPadding()
                 .padding(horizontal = 6.dp, vertical = 4.dp),

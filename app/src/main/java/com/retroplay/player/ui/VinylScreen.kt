@@ -120,7 +120,7 @@ import kotlin.math.min
  * PL / EQ / AUDIO OUT open glass panels over the record; LYRICS, the library (ML) and SKIN open as in the other skins.
  */
 
-private enum class VinylPanel { NONE, MENU, PL, EQ, AUDIO, RECORD }
+internal enum class VinylPanel { NONE, MENU, PL, EQ, AUDIO, RECORD }
 
 private val V_WHITE = Color(0xFFF0F4FC)
 private val V_DIM = Color(0xFFA0B2D2)
@@ -381,7 +381,7 @@ fun VinylScreen(c: PlayerController) {
 // ====================================================================== panels
 
 @Composable
-private fun BoxScope.VinylPanelHost(c: PlayerController, panel: VinylPanel, close: () -> Unit, openRecord: () -> Unit) {
+internal fun BoxScope.VinylPanelHost(c: PlayerController, panel: VinylPanel, close: () -> Unit, openRecord: () -> Unit) {
     when (panel) {
         VinylPanel.MENU -> VinylMenuWindow(c, close, openRecord)
         VinylPanel.RECORD -> Unit
@@ -503,7 +503,7 @@ private fun MenuButton(open: () -> Unit) {
  * left out (the buttons are on the player). Ticked options stay open so the change shows; other items close it.
  */
 @Composable
-private fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: () -> Unit) {
+internal fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: () -> Unit) {
     val s = LocalSkin.current
     val a = LocalActions.current
     val sections = listOf(
@@ -512,7 +512,8 @@ private fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: 
         "OPTIONS" to optionsMenu(c),
         "VIEW" to listOf(
             MenuItem("Lyrics") { c.openLyrics() },
-            MenuItem("Record style: ${c.recordStyle.label}") { openRecord() },
+        ) + (if (s.isTurntable) listOf(MenuItem("Record style: ${c.recordStyle.label}") { openRecord() })
+        else listOf(MenuItem("Reel style: ${reelStyleLabel(c.reelStyle)}") { openRecord() })) + listOf(
             MenuItem("Visualizer: ${if (c.hasVisPermission) c.visMode.label else "needs permission"}") {
                 if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode()
             },
@@ -522,7 +523,7 @@ private fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             sections.forEach { (head, items) ->
                 Text(
-                    head, color = V_GOLD.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    head, color = s.ledOn.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     letterSpacing = 3.sp, modifier = Modifier.padding(start = 8.dp, top = 18.dp, bottom = 6.dp),
                 )
                 items.forEach { m ->
@@ -544,7 +545,7 @@ private fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord: 
                             fontSize = if (sub) 15.sp else 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (m.checked == true) Text("✓", color = V_GOLD, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        if (m.checked == true) Text("✓", color = s.ledOn, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).padding(horizontal = 8.dp).background(Color.White.copy(alpha = 0.07f)))
                 }

@@ -46,7 +46,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-enum class SkinId(val label: String) { CLASSIC("Classic Pixel"), MODERN("Chrome 2K"), GRAPHITE("Graphite"), VINYL("RetroVinyl") }
+enum class SkinId(val label: String) { CLASSIC("Classic Pixel"), MODERN("Chrome 2K"), GRAPHITE("Graphite"), VINYL("RetroVinyl"),
+    REEL_SILVER("RetroReel Silver"), REEL_NIGHT("RetroReel Night") }
 
 /**
  * All player state lives here (Compose snapshot state), owned by the Application so the
@@ -173,6 +174,33 @@ class PlayerController(private val app: Application) {
             if (!ok) { toast("Couldn't open that picture"); return@launch }
             recordPhotoRev++
             recordStyle = RecordStyle.PHOTO
+            save()
+        }
+    }
+
+    /** RetroReel: the look of the reel bodies around the cover hub (Plain / Cover blur / Colour / My photo), kept apart from RetroVinyl's. */
+    var reelStyle by mutableStateOf(RecordStyle.BLUR); private set
+    var reelColor by mutableIntStateOf(0xFF2A4FA8.toInt()); private set
+    var reelPhotoRev by mutableIntStateOf(0); private set
+    val hasReelPhoto: Boolean get() = RecordPhoto.file(app, RecordPhoto.REEL).exists()
+
+    fun chooseReelStyle(st: RecordStyle) {
+        reelStyle = st
+        save()
+    }
+
+    fun chooseReelColor(argb: Int) {
+        reelColor = argb
+        reelStyle = RecordStyle.COLOR
+        save()
+    }
+
+    fun setReelPhoto(uri: Uri) {
+        mainScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { RecordPhoto.import(app, uri, RecordPhoto.REEL) }.getOrDefault(false) }
+            if (!ok) { toast("Couldn't open that picture"); return@launch }
+            reelPhotoRev++
+            reelStyle = RecordStyle.PHOTO
             save()
         }
     }
@@ -1167,6 +1195,8 @@ class PlayerController(private val app: Application) {
             .putInt("fullScreen", fullScreen)
             .putString("recStyle", recordStyle.name)
             .putInt("recColor", recordColor)
+            .putString("reelStyle", reelStyle.name)
+            .putInt("reelColor", reelColor)
             .putInt("widgetLcd", widgetLcd)
             .putInt("current", current)
             .putFloat("volume", volume)
@@ -1232,6 +1262,8 @@ class PlayerController(private val app: Application) {
             fullScreen = prefs.getInt("fullScreen", 1).coerceIn(0, 2)
             recordStyle = runCatching { RecordStyle.valueOf(prefs.getString("recStyle", "BLACK")!!) }.getOrDefault(RecordStyle.BLACK)
             recordColor = prefs.getInt("recColor", recordColor)
+            reelStyle = runCatching { RecordStyle.valueOf(prefs.getString("reelStyle", "BLUR")!!) }.getOrDefault(RecordStyle.BLUR)
+            reelColor = prefs.getInt("reelColor", reelColor)
             eqMode = runCatching { EqMode.valueOf(prefs.getString("eqMode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC)
             ParamEq.fromJson(prefs.getString("peq", null))?.let { peq.clear(); peq.addAll(it) }
             peqPreamp = prefs.getFloat("peqPre", 0f)

@@ -52,10 +52,16 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
     val a = remember(actions) { actions.copy(showHelp = { showHelp = true }) }
 
     // RetroVinyl: dialogs (audio info, updates, help) in the skin's dark navy and gold instead of the light default
-    MaterialTheme(colorScheme = if (skin.isVinyl) VinylDialogColors else lightColorScheme()) {
+    val dialogColors = when {
+        skin.id == com.retroplay.player.player.SkinId.REEL_SILVER -> ReelSilverDialogColors
+        skin.id == com.retroplay.player.player.SkinId.REEL_NIGHT -> ReelNightDialogColors
+        skin.isVinyl -> VinylDialogColors
+        else -> lightColorScheme()
+    }
+    MaterialTheme(colorScheme = dialogColors) {
         CompositionLocalProvider(LocalSkin provides skin, LocalActions provides a) {
             SkinLocals { Box(Modifier.fillMaxSize()) {
-              if (skin.isVinyl) VinylScreen(c) else {
+              if (skin.isReel) ReelScreen(c) else if (skin.isVinyl) VinylScreen(c) else {
                 // Landscape full screen: use the whole screen, the camera-hole strip too (the hole is a small dot
                 // at the edge). Otherwise keep clear of the bars and the camera hole as before.
                 val conf = LocalConfiguration.current
@@ -162,6 +168,20 @@ private val VinylDialogColors = darkColorScheme(
     surface = Color(0xFF1E2E52), onSurface = Color(0xFFF0F4FC), onSurfaceVariant = Color(0xFFB4C4E0),
     surfaceContainer = Color(0xFF1E2E52), surfaceContainerHigh = Color(0xFF1E2E52), surfaceContainerHighest = Color(0xFF24385F),
     background = Color(0xFF16233F), onBackground = Color(0xFFF0F4FC),
+)
+
+private val ReelSilverDialogColors = darkColorScheme(
+    primary = Color(0xFFFF4A3A), onPrimary = Color(0xFFFFFFFF),
+    surface = Color(0xFF2A2C30), onSurface = Color(0xFFF4F4F4), onSurfaceVariant = Color(0xFFB9BCC1),
+    surfaceContainer = Color(0xFF2A2C30), surfaceContainerHigh = Color(0xFF2A2C30), surfaceContainerHighest = Color(0xFF34363B),
+    background = Color(0xFF1C1D20), onBackground = Color(0xFFF4F4F4),
+)
+
+private val ReelNightDialogColors = darkColorScheme(
+    primary = Color(0xFF3FE0FF), onPrimary = Color(0xFF00222A),
+    surface = Color(0xFF13203A), onSurface = Color(0xFFEEF8FF), onSurfaceVariant = Color(0xFF8AA4B8),
+    surfaceContainer = Color(0xFF13203A), surfaceContainerHigh = Color(0xFF13203A), surfaceContainerHighest = Color(0xFF1A2A48),
+    background = Color(0xFF0A0F1A), onBackground = Color(0xFFEEF8FF),
 )
 
 /**

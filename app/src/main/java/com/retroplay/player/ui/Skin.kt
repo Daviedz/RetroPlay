@@ -37,15 +37,24 @@ data class Skin(
     val labelText: Color,
     val corner: Dp,
     val lcdFont: FontFamily, val uiFont: FontFamily, val listFont: FontFamily,
+    /** Full-screen skins: tint of the see-through layer under the panels, library, lyrics and search. */
+    val overlay: Color = Color(0xFF0A1226),
 ) {
     /** Square, bevelled window family (Classic Pixel and Graphite share its layout and drawing code). */
     val isClassic: Boolean get() = id == SkinId.CLASSIC || id == SkinId.GRAPHITE
-    /** RetroVinyl: full-screen turntable layout (VinylScreen) instead of the stacked windows. */
-    val isVinyl: Boolean get() = id == SkinId.VINYL
+    /**
+     * Full-screen family (RetroVinyl and the two RetroReel looks): one screen instead of the stacked windows, panels
+     * and the library as see-through pages over the blurred player, the RetroVinyl home-screen widget.
+     */
+    val isVinyl: Boolean get() = id == SkinId.VINYL || isReel
+    /** RetroVinyl itself: the turntable screen (VinylScreen) and its record styles. */
+    val isTurntable: Boolean get() = id == SkinId.VINYL
+    /** RetroReel: the reel-to-reel tape deck screen (ReelScreen), Studio Silver or Night Studio. */
+    val isReel: Boolean get() = id == SkinId.REEL_SILVER || id == SkinId.REEL_NIGHT
     /** Classic Pixel only: the green-orange-red volume bar. Other skins use [volumeFill]. */
     val rainbowVolume: Boolean get() = id == SkinId.CLASSIC
     /** Graphite: seek and balance bars use the volume bar's single colour instead of the green-yellow-orange seek and green/red balance. */
-    val monoBars: Boolean get() = id == SkinId.GRAPHITE || id == SkinId.VINYL
+    val monoBars: Boolean get() = id == SkinId.GRAPHITE || isVinyl
     val faceBrush: Brush get() = Brush.verticalGradient(listOf(faceTop, faceBottom))
     val lcdBrush: Brush get() = Brush.verticalGradient(listOf(lcdTop, lcdBottom))
 }
@@ -163,11 +172,55 @@ val VinylSkin = Skin(
     lcdFont = FontFamily.SansSerif, uiFont = FontFamily.SansSerif, listFont = FontFamily.SansSerif,
 )
 
+/**
+ * RetroReel Studio Silver: brushed aluminium deck with a dark charcoal lower panel and one red accent. The shared
+ * windows (EQ, playlist, library, menus) are see-through charcoal glass over the blurred deck.
+ */
+val ReelSilverSkin = VinylSkin.copy(
+    id = SkinId.REEL_SILVER,
+    desktop = Color(0xFF1C1D20),
+    faceTop = Color(0xEB2A2C30), faceBottom = Color(0xEB16171A),
+    titleText = Color(0xFFF4F4F4), titleStripe = Color(0x66FF8A80),
+    lcdTop = Color(0x99101114), lcdBottom = Color(0x990A0B0D),
+    lcdText = Color(0xFFF2F2F2), lcdDim = Color(0xFF5A5E66), lcdLabel = Color(0xFFA9ADB3),
+    btnText = Color(0xFFF4F4F4),
+    ledOn = Color(0xFFFF4A3A), activeGlyph = Color(0xFFFF4A3A),
+    volumeFill = Color(0xFFFF5A4A), balanceFill = Color(0xFFFF5A4A), seekFill = Color(0xFFFF5A4A),
+    thumbTop = Color(0xFFF6F7F8), thumbBottom = Color(0xFFB8BBC0),
+    eqCurve = Color(0xFFFF4A3A), eqCurveBg = Color(0x99101114),
+    visBars = listOf(Color(0xFFF4F4F4), Color(0xFFC8CCD2), Color(0xFF8C9096)), visPeak = Color(0xFFF4F4F4),
+    listBg = Color(0x99101114), listText = Color(0xFFE2E4E8), listSelBg = Color(0x66FF4A3A),
+    menuBg = Color(0xFF2A2C30), menuText = Color(0xFFF4F4F4),
+    labelText = Color(0xFFB9BCC1),
+    overlay = Color(0xFF0E0F11),
+)
+
+/** RetroReel Night Studio: dark studio glass, see-through reels and cyan neon. */
+val ReelNightSkin = VinylSkin.copy(
+    id = SkinId.REEL_NIGHT,
+    desktop = Color(0xFF0A0F1A),
+    faceTop = Color(0xEB13203A), faceBottom = Color(0xEB070B14),
+    titleText = Color(0xFFEEF8FF), titleStripe = Color(0x663FE0FF),
+    lcdTop = Color(0x99070B14), lcdBottom = Color(0x9904070D),
+    lcdText = Color(0xFFEEF8FF), lcdDim = Color(0xFF3A5068), lcdLabel = Color(0xFF8AA4B8),
+    btnText = Color(0xFFEEF8FF),
+    ledOn = Color(0xFF3FE0FF), activeGlyph = Color(0xFF3FE0FF),
+    volumeFill = Color(0xFF3FE0FF), balanceFill = Color(0xFF3FE0FF), seekFill = Color(0xFF3FE0FF),
+    eqCurve = Color(0xFF3FE0FF), eqCurveBg = Color(0x99070B14),
+    visBars = listOf(Color(0xFFEAFBFF), Color(0xFF7FE8FF), Color(0xFF1D6BFF)), visPeak = Color(0xFFEAFBFF),
+    listBg = Color(0x99070B14), listText = Color(0xFFD8ECF8), listSelBg = Color(0x553FE0FF),
+    menuBg = Color(0xFF13203A), menuText = Color(0xFFEEF8FF),
+    labelText = Color(0xFF8AA4B8),
+    overlay = Color(0xFF04070D),
+)
+
 fun skinFor(id: SkinId): Skin = when (id) {
     SkinId.CLASSIC -> ClassicSkin
     SkinId.MODERN -> ModernSkin
     SkinId.GRAPHITE -> GraphiteSkin
     SkinId.VINYL -> VinylSkin
+    SkinId.REEL_SILVER -> ReelSilverSkin
+    SkinId.REEL_NIGHT -> ReelNightSkin
 }
 
 val LocalSkin = staticCompositionLocalOf { ClassicSkin }
