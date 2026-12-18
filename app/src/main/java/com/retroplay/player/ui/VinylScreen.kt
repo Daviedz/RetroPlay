@@ -10,7 +10,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.input.pointer.pointerInput
 import com.retroplay.player.player.RecordPhoto
 import com.retroplay.player.player.RecordStyle
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -128,6 +139,27 @@ private class ArmSetup(val pivot: Offset, val cw: Offset) {
     val end = solve(0.50f)
     val rest = solve(1.25f)
 
+    /** Where a hand-placed arm at [deg] lands: off the record (more than half way back to its rest) or at a fraction. */
+    fun target(deg: Float): Pair<Boolean, Float> {
+        val back = (deg - start) / (rest - start)
+        return Pair(back > 0.5f, ((deg - start) / (end - start)).coerceIn(0f, 1f))
+    }
+
+    /** True when [pos] (arm-local units, relative to the bearing, arm not turned) touches the tube or the headshell. */
+    fun hit(pos: Offset, tol: Float): Boolean {
+        val head = Offset(-200f, 520f) + Offset(kotlin.math.cos(Math.toRadians(HEAD_DEG.toDouble())).toFloat(),
+            kotlin.math.sin(Math.toRadians(HEAD_DEG.toDouble())).toFloat()) * 118f
+        if ((pos - head).getDistance() < max(100f, tol)) return true
+        return cubicPoints(Offset.Zero, Offset(20f, 220f), Offset(-50f, 370f), Offset(-200f, 520f), 40)
+            .any { it.getDistance() > 110f && (pos - it).getDistance() < max(34f, tol) }
+    }
+
+    /** Stylus tip, arm-local units, arm not turned. */
+    val tip = Offset(
+        (-200.0 + 188.0 * kotlin.math.cos(Math.toRadians(HEAD_DEG.toDouble()))).toFloat(),
+        (520.0 + 188.0 * kotlin.math.sin(Math.toRadians(HEAD_DEG.toDouble()))).toFloat(),
+    )
+
     private fun tipDist(deg: Float): Float {
         val a = Math.toRadians(HEAD_DEG.toDouble())
         val tx = -200.0 + 188.0 * kotlin.math.cos(a)
@@ -229,8 +261,37 @@ fun VinylScreen(c: PlayerController) {
     val arm = if (landscape) ARM_LANDSCAPE else ARM_PORTRAIT
     // Only the swing on / off the record is animated; on the record the arm follows the song position directly
     // (animating every position change restarted the swing each time and left the arm lagging at the edge)
-    val onRecord by animateFloatAsState(if (playing) 1f else 0f, tween(900), label = "arm")
+    // When the user puts the arm down (or lifts it) by hand, the play / pause that follows must not swing it again
+    val onRecordA = remember { Animatable(if (playing) 1f else 0f) }
+    var armSnap by remember { mutableStateOf(false) }
+    LaunchedEffect(playing) {
+        val t = if (playing) 1f else 0f
+        if (armSnap) { armSnap = false; onRecordA.snapTo(t) } else onRecordA.animateTo(t, tween(900))
+    }
+    LaunchedEffect(armSnap) { if (armSnap) { delay(2000); armSnap = false } }
+    val onRecord = onRecordA.value
     val armDeg = arm.rest + (arm.start + (arm.end - arm.start) * frac - arm.rest) * onRecord
+    // The tonearm as a seek bar: drop it on the record = play from there, lift it back to its rest = pause
+    val canSeek = track != null && track.isStream != true && c.durationMs > 0
+    val armLabel = { deg: Float ->
+        val (off, f) = arm.target(deg)
+        when {
+            off -> if (playing) "LIFT \u2016 PAUSE" else "REST"
+            !canSeek -> if (playing) "LIVE" else "\u25B6 PLAY"
+            else -> formatTime((f * c.durationMs).toLong()) + " / " + formatTime(c.durationMs)
+        }
+    }
+    val dropArm = { deg: Float ->
+        val (off, f) = arm.target(deg)
+        val st = c.playState
+        if (off) {
+            if (st == PlayState.PLAYING) { armSnap = true; c.pause() }
+        } else when (st) {
+            PlayState.PLAYING -> if (canSeek) c.seekTo(f)
+            PlayState.PAUSED -> { if (canSeek) c.seekTo(f); armSnap = true; c.pause() }
+            PlayState.STOPPED -> if (track != null) { armSnap = true; c.play(); if (canSeek) c.seekTo(f) }
+        }
+    }
     // Full-screen windows (panels, lyrics, library, search) float over the blurred player
     val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
@@ -247,7 +308,7 @@ fun VinylScreen(c: PlayerController) {
                         val r = min(maxHeight.value * 0.44f, maxWidth.value / 2.75f).dp
                         val cx = maxWidth / 2 - r * 0.23f
                         val cy = maxHeight / 2 + r * 0.03f
-                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord)
+                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord, armLabel, dropArm)
                         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MenuButton { toggle(VinylPanel.MENU) }
                             LibraryButton(c)
@@ -283,7 +344,7 @@ fun VinylScreen(c: PlayerController) {
                 val cy = maxWidth * 0.05f + r
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().height(cy + r * 1.14f)) {
-                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord)
+                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord, armLabel, dropArm)
                         // Top-right corner, off the record and above the counterweight (beside the camera, not under it)
                         Row(
                             Modifier.align(Alignment.TopEnd).padding(top = statusTop + 10.dp, end = 14.dp),
@@ -690,6 +751,7 @@ private fun Deck(
     modifier: Modifier, cx: Dp, cy: Dp, r: Dp, arm: ArmSetup,
     art: ImageBitmap?, spin: () -> Float, armDeg: Float,
     bg: RecordBg? = null, onLongPress: () -> Unit = {},
+    armLabel: (Float) -> String = { "" }, onArmDrop: (Float) -> Unit = {},
 ) {
     val rPx = with(androidx.compose.ui.platform.LocalDensity.current) { r.roundToPx() }
     val disc by produceState(synchronized(recordCache) { recordCache[rPx] }, rPx) {
@@ -700,13 +762,69 @@ private fun Deck(
     val grooves by produceState(synchronized(grooveCache) { grooveCache[gKey] }, gKey, bg != null) {
         if (value == null && bg != null) value = withContext(Dispatchers.Default) { grooveBitmap(rPx, picture) }
     }
-    val longPress by androidx.compose.runtime.rememberUpdatedState(onLongPress)
-    Canvas(modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { longPress() }) }) {
+    val longPress by rememberUpdatedState(onLongPress)
+    // Tonearm drag: while held it follows the finger; on release it glides from where it was dropped to its new place
+    var dragDeg by remember { mutableStateOf<Float?>(null) }
+    var dropDeg by remember { mutableFloatStateOf(0f) }
+    val release = remember { Animatable(1f) }
+    val shownDeg = dragDeg ?: (dropDeg + (armDeg - dropDeg) * release.value)
+    val shown by rememberUpdatedState(shownDeg)
+    val drop by rememberUpdatedState(onArmDrop)
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val measurer = rememberTextMeasurer()
+    Canvas(
+        modifier
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { longPress() }) }
+            .pointerInput(arm, cx, cy, r) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val u = r.toPx() / 470f
+                    val piv = Offset(cx.toPx(), cy.toPx()) + arm.pivot * u
+                    val deg0 = shown
+                    fun angle(p: Offset) = Math.toDegrees(kotlin.math.atan2((p.y - piv.y).toDouble(), (p.x - piv.x).toDouble())).toFloat()
+                    // finger in arm-local units, with the arm's current turn taken off
+                    val t = Math.toRadians(-deg0.toDouble())
+                    val v = (down.position - piv) / u
+                    val local = Offset(
+                        (v.x * kotlin.math.cos(t) - v.y * kotlin.math.sin(t)).toFloat(),
+                        (v.x * kotlin.math.sin(t) + v.y * kotlin.math.cos(t)).toFloat(),
+                    )
+                    if (!arm.hit(local, 24.dp.toPx() / u)) return@awaitEachGesture
+                    down.consume()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val lo = min(arm.rest, arm.end)
+                    val hi = max(arm.rest, arm.end)
+                    val a0 = angle(down.position)
+                    var last = deg0
+                    dragDeg = deg0
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) { ch.consume(); break }
+                        var d = angle(ch.position) - a0
+                        while (d > 180f) d -= 360f
+                        while (d < -180f) d += 360f
+                        last = (deg0 + d).coerceIn(lo, hi)
+                        dragDeg = last
+                        ch.consume()
+                    }
+                    dropDeg = last
+                    scope.launch {
+                        release.snapTo(0f)
+                        dragDeg = null
+                        drop(last)
+                        release.animateTo(1f, tween(380))
+                    }
+                }
+            },
+    ) {
         val c = Offset(cx.toPx(), cy.toPx())
         val rp = r.toPx()
         if (bg != null && grooves != null) drawCustomRecord(c, rp, art, spin(), bg, grooves!!)
         else drawRecord(c, rp, art, spin(), disc)
-        drawTonearm(c, rp / 470f, arm, armDeg)
+        drawTonearm(c, rp / 470f, arm, shownDeg)
+        dragDeg?.let { d -> drawArmBubble(c, rp / 470f, arm, d, armLabel(d), measurer) }
     }
 }
 
@@ -972,9 +1090,35 @@ private fun DrawScope.drawLabel(c: Offset, r: Float, art: ImageBitmap?, spin: Fl
     drawCircle(Color(0xFF555A66), r * 0.024f, c, style = Stroke(px))
 }
 
-private val ARM_DARK = Color(0xFF464A54)
-private val ARM_BODY = Color(0xFFC4C8D0)
-private val ARM_HI = Color(0xFFF6F8FC)
+// Chrome tonearm colours (polished tube: dark edge, body, lit half, specular line, dark reflection)
+private val ARM_DARK = Color(0xFF3A3E46)
+private val ARM_BODY = Color(0xFF848994)
+private val ARM_LIT = Color(0xFFBCC1CA)
+private val ARM_HI = Color(0xFFFCFDFF)
+private val ARM_REFL = Color(0xFF5C616C)
+
+/** While the arm is held: a small pill above the stylus with the time it will play from (or what lifting it does). */
+private fun DrawScope.drawArmBubble(
+    c: Offset, u: Float, setup: ArmSetup, deg: Float, text: String, measurer: androidx.compose.ui.text.TextMeasurer,
+) {
+    if (text.isEmpty()) return
+    val piv = c + setup.pivot * u
+    val t = Math.toRadians(deg.toDouble())
+    val tip = piv + Offset(
+        (setup.tip.x * kotlin.math.cos(t) - setup.tip.y * kotlin.math.sin(t)).toFloat(),
+        (setup.tip.x * kotlin.math.sin(t) + setup.tip.y * kotlin.math.cos(t)).toFloat(),
+    ) * u
+    val layout = measurer.measure(text, TextStyle(color = V_WHITE, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+    val padX = 12.dp.toPx()
+    val padY = 6.dp.toPx()
+    val w = layout.size.width + padX * 2
+    val h = layout.size.height + padY * 2
+    val x = (tip.x - w / 2).coerceIn(4.dp.toPx(), size.width - w - 4.dp.toPx())
+    val y = (tip.y - h - 34.dp.toPx()).coerceAtLeast(4.dp.toPx())
+    drawRoundRect(Color(0xE60E1830), Offset(x, y), Size(w, h), CornerRadius(h / 2))
+    drawRoundRect(V_GOLD.copy(alpha = 0.8f), Offset(x, y), Size(w, h), CornerRadius(h / 2), style = Stroke(1.5f.dp.toPx()))
+    drawText(layout, topLeft = Offset(x + padX, y + padY))
+}
 
 /** The app's tonearm for the home-screen widget: on the record (moving inward with [frac]) while playing. */
 internal fun DrawScope.drawWidgetArm(c: Offset, r: Float, playing: Boolean, frac: Float) {
@@ -982,17 +1126,61 @@ internal fun DrawScope.drawWidgetArm(c: Offset, r: Float, playing: Boolean, frac
     drawTonearm(c, r / 470f, a, if (playing) a.start + (a.end - a.start) * frac.coerceIn(0f, 1f) else a.rest)
 }
 
-private fun DrawScope.tube(p: Path, w: Float, edge: Float) {
-    drawPath(p, ARM_DARK, style = Stroke(w + 2 * edge, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    drawPath(p, ARM_BODY, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    translate(-w * 0.18f, -w * 0.18f) {
-        drawPath(p, ARM_HI, style = Stroke(w * 0.22f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+/** Points along a cubic Bezier (used to draw the tube's highlights at a fixed distance from its centre line). */
+private fun cubicPoints(p0: Offset, p1: Offset, p2: Offset, p3: Offset, n: Int = 64): List<Offset> = List(n + 1) { i ->
+    val t = i / n.toFloat()
+    val m = 1 - t
+    p0 * (m * m * m) + p1 * (3 * m * m * t) + p2 * (3 * m * t * t) + p3 * (t * t * t)
+}
+
+/** [pts] moved sideways by [k] (positive = to the right of the direction of travel). */
+private fun offsetLine(pts: List<Offset>, k: Float): Path = Path().apply {
+    for (i in pts.indices) {
+        val d = pts[min(i + 1, pts.size - 1)] - pts[max(i - 1, 0)]
+        val l = d.getDistance().takeIf { it > 0f } ?: 1f
+        val q = Offset(pts[i].x - d.y / l * k, pts[i].y + d.x / l * k)
+        if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y)
     }
 }
 
+/** A polished chrome tube along [pts], [w] px wide. */
+private fun DrawScope.chromeTube(pts: List<Offset>, w: Float, u: Float) {
+    fun s(path: Path, width: Float, col: Color) =
+        drawPath(path, col, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    s(offsetLine(pts, 4f * u), w + 6f * u, Color.Black.copy(alpha = 0.24f))   // contact shadow
+    val centre = offsetLine(pts, 0f)
+    s(centre, w + 4f * u, ARM_DARK)
+    s(centre, w, ARM_BODY)
+    s(offsetLine(pts, -w * 0.12f), w * 0.62f, ARM_LIT)
+    s(offsetLine(pts, -w * 0.20f), w * 0.24f, ARM_HI)
+    s(offsetLine(pts, w * 0.30f), w * 0.10f, ARM_REFL)
+}
+
+/** A machined metal cylinder seen from above, from [a] to [b], [w] px wide, shaded across its width. */
+private fun DrawScope.cylinder(a: Offset, b: Offset, w: Float, u: Float, grooves: FloatArray, base: Color) {
+    val d = b - a
+    val l = d.getDistance().takeIf { it > 0f } ?: 1f
+    val n = Offset(-d.y / l, d.x / l) * (w / 2)
+    val body = Path().apply {
+        moveTo(a.x + n.x, a.y + n.y); lineTo(b.x + n.x, b.y + n.y)
+        lineTo(b.x - n.x, b.y - n.y); lineTo(a.x - n.x, a.y - n.y); close()
+    }
+    val shades = floatArrayOf(0.35f, 0.55f, 0.8f, 1f, 0.92f, 0.7f, 0.5f, 0.38f, 0.3f).map { f ->
+        val k = 0.45f + 0.75f * f
+        Color((base.red * k).coerceAtMost(1f), (base.green * k).coerceAtMost(1f), (base.blue * k).coerceAtMost(1f))
+    }
+    drawPath(body, Brush.linearGradient(shades, start = a - n, end = a + n))
+    for (t in grooves) {
+        val m = a + d * t
+        drawLine(Color(0xFF32363E), m + n, m - n, 3f * u)
+    }
+    drawPath(body, Color(0xFF282B32), style = Stroke(2f * u, join = StrokeJoin.Round))
+}
+
 /**
- * S-shaped tonearm (bearing + counterweight, curved silver arm, collar, dark slotted headshell), drawn at [deg]
- * around its bearing. All sizes are in units [u] = record radius / 470, from the approved concept picture.
+ * Chrome S-shaped tonearm (brushed bearing with yoke, two-part counterweight, polished curved tube, ribbed collar,
+ * silver headshell with a slotted cartridge grille, screws, finger lift and stylus), drawn at [deg] around its
+ * bearing. All sizes are in units [u] = record radius / 470; the arm path and stylus point are unchanged from 1.13.
  */
 private fun DrawScope.drawTonearm(c: Offset, u: Float, setup: ArmSetup, deg: Float) {
     val piv = Offset(c.x + setup.pivot.x * u, c.y + setup.pivot.y * u)
@@ -1000,59 +1188,87 @@ private fun DrawScope.drawTonearm(c: Offset, u: Float, setup: ArmSetup, deg: Flo
     val c1 = p(20f, 220f)
     val c2 = p(-50f, 370f)
     val j = p(-200f, 520f)
-    val cw = piv + setup.cw * u
+    val armPts = cubicPoints(piv, c1, c2, j)
     val arm = Path().apply { moveTo(piv.x, piv.y); cubicTo(c1.x, c1.y, c2.x, c2.y, j.x, j.y) }
-    val cwArm = Path().apply { moveTo(piv.x, piv.y); lineTo(cw.x, cw.y) }
     val a = Math.toRadians(HEAD_DEG.toDouble())
     val dir = Offset(kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
-    val col0 = j - dir * (6f * u)
-    val col1 = j + dir * (34f * u)
+    val col0 = j - dir * (4f * u)
+    val col1 = j + dir * (38f * u)
+    // counterweight axis (behind the bearing)
+    val cwLen = setup.cw.getDistance()
+    val cwDir = setup.cw / cwLen
+    fun cwAt(d: Float) = piv + cwDir * (d * u)
 
     rotate(deg, piv) {
         // soft shadow on the deck
         translate(22f * u, 30f * u) {
             val sh = Color.Black.copy(alpha = 0.16f)
-            drawPath(arm, sh, style = Stroke(52f * u, cap = StrokeCap.Round))
-            drawPath(arm, sh, style = Stroke(30f * u, cap = StrokeCap.Round))
+            drawPath(arm, sh, style = Stroke(48f * u, cap = StrokeCap.Round))
+            drawPath(arm, sh, style = Stroke(26f * u, cap = StrokeCap.Round))
             drawCircle(sh, 96f * u, piv)
             rotate(HEAD_DEG, col1) {
-                drawRoundRect(sh, Offset(col1.x - 10f * u, col1.y - 48f * u), Size(170f * u, 96f * u), CornerRadius(16f * u))
+                drawRoundRect(sh, Offset(col1.x - 4f * u, col1.y - 46f * u), Size(164f * u, 92f * u), CornerRadius(14f * u))
             }
         }
-        // counterweight behind the bearing
-        tube(cwArm, 34f * u, 3f * u)
-        drawCircle(Color(0xFF3C3E46), 56f * u, cw)
-        drawCircle(Color(0xFF969AA2), 50f * u, cw)
-        drawCircle(Color(0xFF6E727C), 36f * u, cw)
-        // bearing
-        drawCircle(Color(0xFF343740), 86f * u, piv)
-        drawCircle(Color(0xFFCDD1D8), 80f * u, piv)
-        drawCircle(Color(0xFFA0A5AF), 62f * u, piv)
-        drawCircle(Color(0xFFE4E7EC), 46f * u, piv)
-        drawCircle(Color(0xFF787D88), 30f * u, piv)
-        drawCircle(Color(0xFFF0F2F6), 18f * u, piv)
-        // arm
-        tube(arm, 24f * u, 3f * u)
-        // collar
-        drawLine(ARM_DARK, col0, col1, 40f * u)
-        drawLine(Color(0xFFD6DAE2), col0, col1, 34f * u)
-        drawLine(ARM_HI, col0 - Offset(6f * u, 6f * u), col1 - Offset(6f * u, 6f * u), 6f * u)
+        // rear stub + two-part counterweight
+        chromeTube(listOf(piv, cwAt(cwLen + 70f)), 22f * u, u)
+        cylinder(cwAt(cwLen - 40f), cwAt(cwLen + 30f), 104f * u, u, floatArrayOf(0.2f, 0.8f), Color(0xFF787D88))
+        cylinder(cwAt(cwLen + 30f), cwAt(cwLen + 62f), 86f * u, u, floatArrayOf(0.5f), Color(0xFF5F636E))
+        // bearing: brushed ring, inner ring, yoke across, polished cap
+        drawCircle(Color(0xFF22242A), 92f * u, piv)
+        val brushed = List(13) { k ->
+            val g = (150 + 70 * kotlin.math.cos(Math.toRadians(k * 60.0 - 60.0))).toInt()
+            Color(g, g + 3, g + 8)
+        }
+        drawCircle(Brush.sweepGradient(brushed, piv), 88f * u, piv)
+        drawCircle(Color(0xFF3C3F48), 66f * u, piv)
+        drawCircle(Color(0xFFAFB4BE), 62f * u, piv)
+        cylinder(p(-58f, 0f), p(58f, 0f), 40f * u, u, floatArrayOf(0.15f, 0.85f), Color(0xFF969BA6))
+        drawCircle(Color(0xFF282A30), 34f * u, piv)
+        drawCircle(Color(0xFFD7DBE2), 30f * u, piv)
+        drawCircle(Color(0xFF969BA5), 20f * u, piv)
+        drawCircle(ARM_HI, 7f * u, p(-6f, -6f))
+        // arm tube
+        chromeTube(armPts, 20f * u, u)
+        // collar (chrome ferrule)
+        cylinder(col0, col1, 30f * u, u, floatArrayOf(0.35f, 0.7f), Color(0xFFAAAFB9))
         // headshell, drawn along +x and turned to the arm's direction
         rotate(HEAD_DEG, col1) {
             val o = col1
             fun q(x: Float, y: Float) = Offset(o.x + x * u, o.y + y * u)
-            drawRoundRect(Color(0xFF34373E), q(0f, -40f), Size(150f * u, 80f * u), CornerRadius(12f * u))
-            drawRoundRect(Color(0xFF1C1E24), q(0f, -40f), Size(150f * u, 80f * u), CornerRadius(12f * u), style = Stroke(3f * u))
-            for (k in 0..3) {
-                val x = 50f + k * 18f
-                drawRoundRect(Color(0xFF14161A), q(x, -26f), Size(10f * u, 22f * u), CornerRadius(3f * u))
-                drawRoundRect(Color(0xFF14161A), q(x, 4f), Size(10f * u, 22f * u), CornerRadius(3f * u))
+            fun poly(vararg xy: Float) = Path().apply {
+                moveTo(q(xy[0], xy[1]).x, q(xy[0], xy[1]).y)
+                var i = 2
+                while (i < xy.size) { val v = q(xy[i], xy[i + 1]); lineTo(v.x, v.y); i += 2 }
+                close()
             }
-            drawCircle(Color(0xFFE6E8EC), 11f * u, q(129f, -19f))
-            drawCircle(Color(0xFFE6E8EC), 11f * u, q(129f, 19f))
-            drawLine(Color(0xFFC8CCD4), q(100f, -40f), q(112f, -120f), 7f * u, StrokeCap.Round)
-            drawLine(ARM_HI, q(100f, -40f), q(112f, -120f), 2f * u, StrokeCap.Round)
-            drawRect(Color(0xFFC8A03C), q(140f, -3f), Size(16f * u, 6f * u))
+            val plate = poly(0f, -12f, 24f, -12f, 32f, -42f, 146f, -42f, 154f, -34f, 154f, 34f, 146f, 42f, 32f, 42f, 24f, 12f, 0f, 12f)
+            drawPath(plate, Color(0xFFC4C8D0))
+            drawPath(poly(34f, -40f, 146f, -40f, 152f, -34f, 152f, -20f, 34f, -20f), Color(0xFFE2E5EB))   // lit edge
+            drawPath(poly(34f, 26f, 152f, 26f, 152f, 34f, 146f, 40f, 34f, 40f), Color(0xFF969AA4))        // shaded edge
+            drawPath(plate, Color(0xFF3C4048), style = Stroke(3f * u, join = StrokeJoin.Round))
+            // cartridge window with its grille of slots
+            drawRect(Color(0xFF1E2026), q(48f, -28f), Size(80f * u, 56f * u))
+            for (k in 0..6) {
+                val x = 54f + k * 10.5f
+                drawRect(Color(0xFFA0A5B0), q(x, -23f), Size(5f * u, 20f * u))
+                drawRect(Color(0xFFA0A5B0), q(x, 3f), Size(5f * u, 20f * u))
+            }
+            // screws
+            for (y in floatArrayOf(-30f, 30f)) {
+                drawCircle(Color(0xFFE8EBF0), 8f * u, q(138f, y))
+                drawCircle(Color(0xFF464A52), 8f * u, q(138f, y), style = Stroke(1.5f * u))
+                drawLine(Color(0xFF50545C), q(133f, y), q(143f, y), 2f * u)
+            }
+            // finger lift: a bent silver rod off the side
+            val l0 = q(96f, -42f); val l1 = q(100f, -80f); val l2 = q(112f, -104f); val l3 = q(132f, -112f)
+            val lift = Path().apply { moveTo(l0.x, l0.y); cubicTo(l1.x, l1.y, l2.x, l2.y, l3.x, l3.y) }
+            drawPath(lift, Color(0xFF3C4048), style = Stroke(10f * u, cap = StrokeCap.Round))
+            drawPath(lift, Color(0xFFD2D6DE), style = Stroke(7f * u, cap = StrokeCap.Round))
+            drawPath(offsetLine(cubicPoints(l0, l1, l2, l3, 24), -1.5f * u), ARM_HI, style = Stroke(2f * u, cap = StrokeCap.Round))
+            // stylus
+            drawPath(poly(150f, -4f, 166f, -2f, 166f, 2f, 150f, 4f), Color(0xFFC8A03C))
+            drawCircle(Color(0xFF282828), 2.5f * u, q(166f, 0f))
         }
     }
 }
