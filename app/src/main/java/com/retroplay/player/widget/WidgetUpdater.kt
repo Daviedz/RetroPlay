@@ -170,6 +170,7 @@ object WidgetUpdater {
 
     private fun build(ctx: Context, c: PlayerController, id: Int, full: Boolean): RemoteViews {
         val s = skinFor(c.skin)
+        if (s.isReel) return buildTape(ctx, c, s, id, full)
         if (s.isVinyl) return buildVinyl(ctx, c, s, id, full)
         val rv = RemoteViews(ctx.packageName, R.layout.widget_player)
         val g = geometry(ctx, id, c.widgetLcd)
@@ -440,6 +441,241 @@ object WidgetUpdater {
         rv.setOnClickPendingIntent(R.id.wv_title, activity(ctx, null, 100))
         rv.setOnClickPendingIntent(R.id.wv_artist, activity(ctx, null, 100))
         return rv
+    }
+
+    // ------------------------------------------------------- RetroReel / RetroCassette widget
+
+    /** Colours and key shapes of the tape widget for each skin. */
+    private class TapeLook(
+        val face: Int, val text: Int, val dim: Int, val accent: Int, val icon: Int,
+        val key: Int, val playKey: Int, val playIcon: Int, val square: Boolean,
+    ) {
+        /** Light face (Silver, Clear Shell): darker tier colours and a light badge. */
+        val light get() = square
+    }
+
+    private fun tapeLook(id: com.retroplay.player.player.SkinId) = when (id) {
+        com.retroplay.player.player.SkinId.REEL_NIGHT -> TapeLook(
+            R.drawable.widget_face_reel_night, 0xFFEEF8FF.toInt(), 0xFF8AA4B8.toInt(), 0xFF3FE0FF.toInt(), 0xFFDCE9F3.toInt(),
+            R.drawable.widget_round_glass, R.drawable.widget_round_play_night, 0xFF3FE0FF.toInt(), false,
+        )
+        com.retroplay.player.player.SkinId.CASSETTE_CLEAR -> TapeLook(
+            R.drawable.widget_face_cassette_clear, 0xFF1E1E22.toInt(), 0xFF5E5E66.toInt(), 0xFFE8402D.toInt(), 0xFF222222.toInt(),
+            R.drawable.widget_key_silver, R.drawable.widget_key_silver, 0xFF222222.toInt(), true,
+        )
+        com.retroplay.player.player.SkinId.CASSETTE_MIX -> TapeLook(
+            R.drawable.widget_face_cassette_mix, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFD24A.toInt(), 0xFFFFFFFF.toInt(),
+            R.drawable.widget_round_glass, R.drawable.widget_round_play_mix, 0xFF3A2400.toInt(), false,
+        )
+        else -> TapeLook(
+            R.drawable.widget_face_reel_silver, 0xFF1E1F22.toInt(), 0xFF50545A.toInt(), 0xFFE0392A.toInt(), 0xFF222222.toInt(),
+            R.drawable.widget_key_silver, R.drawable.widget_key_silver, 0xFF222222.toInt(), true,
+        )
+    }
+
+    /**
+     * RetroReel / RetroCassette widget (layout widget_tape, after the user's sketch): the reels with the tape and head,
+     * or the cassette, on the left (drawn by the app's own code, turning while playing); the format, title and artist
+     * beside it; the album and the controls underneath.
+     */
+    private fun buildTape(ctx: Context, c: PlayerController, s: Skin, id: Int, full: Boolean): RemoteViews {
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_tape)
+        val (wDp, hDp) = sizeDp(ctx, id)
+        val d = min(ctx.resources.displayMetrics.density, 2.5f)
+        val asp = com.retroplay.player.ui.tapeWidgetAspect(s.id)
+        // the picture beside the file details; the song line (26 dp) and the controls (46 dp) below
+        val picDp = min(hDp - 20 - 52 - 26, (wDp * 0.52f / asp).toInt()).coerceIn(48, 240)
+        rv.setImageViewBitmap(R.id.wt_deck, com.retroplay.player.ui.tapeWidgetPicture(ctx, c, labelFor(c), (picDp * d).toInt()))
+        if (Build.VERSION.SDK_INT >= 31) {
+            rv.setViewLayoutWidth(R.id.wt_deck, picDp * asp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutHeight(R.id.wt_deck, picDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+        }
+        if (!full) return rv
+
+        val lk = tapeLook(s.id)
+        val t = c.currentTrack
+        val radio = t?.isStream == true
+        val playing = c.playState == PlayState.PLAYING
+        // the background as a picture, like the app's (launchers ignore a changed background on the root view)
+        rv.setImageViewBitmap(R.id.wt_bg, tapeBackground(s.id, (wDp * d).toInt(), (hDp * d).toInt(), d, labelFor(c)))
+
+        // right: the file type, its rate, and the quality (standard / lossless / hi-res)
+        val inf = c.info
+        rv.setTextViewText(R.id.wt_format, if (radio) "RADIO" else inf?.format.orEmpty())
+        rv.setTextColor(R.id.wt_format, lk.accent)
+        // two lines: bit depth and sample rate, then the bit rate
+        val l1 = buildList {
+            if (inf != null && inf.bits > 0) add("${inf.bits}-bit")
+            inf?.khz?.takeIf { it > 0 }?.let { add("$it kHz") }
+        }.joinToString(" · ")
+        val l2 = inf?.kbps?.takeIf { it > 0 }?.let { "$it kbps" }.orEmpty()
+        rv.setTextViewText(R.id.wt_rate, listOf(l1, l2).filter { it.isNotEmpty() }.joinToString("\n"))
+        rv.setTextColor(R.id.wt_rate, lk.dim)
+        val tier = com.retroplay.player.player.Fidelity.tier(inf)
+        val tierText = when {
+            tier != null -> "◆ " + tier.short
+            radio -> "◆ LIVE STREAM"
+            else -> ""
+        }
+        rv.setTextViewText(R.id.wt_tier, tierText)
+        rv.setViewVisibility(R.id.wt_tier, if (tierText.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
+        rv.setTextColor(R.id.wt_tier, tierColor(tier, lk.light))
+        rv.setInt(R.id.wt_tier, "setBackgroundResource", if (lk.light) R.drawable.widget_tier_badge_light else R.drawable.widget_tier_badge)
+
+        // above the controls: the song (title, then the artist dimmer)
+        val title = t?.let { it.title.ifBlank { it.display } } ?: (if (s.isCassette) "RetroCassette" else "RetroReel")
+        val artist = when {
+            t == null -> "Tap to open your music"
+            radio -> "Internet radio"
+            else -> t.artist
+        }
+        val song = android.text.SpannableStringBuilder(title)
+        song.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, title.length, 0)
+        song.setSpan(android.text.style.ForegroundColorSpan(lk.text), 0, title.length, 0)
+        if (artist.isNotBlank()) {
+            val st = song.length
+            song.append("  ·  ").append(artist)
+            song.setSpan(android.text.style.ForegroundColorSpan(lk.dim), st, song.length, 0)
+        }
+        rv.setTextViewText(R.id.wt_song, song)
+
+        // keys: silver piano keys (Silver, Clear Shell) or round glass (Night, Mixtape)
+        // round keys are a fixed-size circle picture (fitCenter), so they stay round however the launcher sizes the key
+        val keys = listOf(R.id.wt_shuf to R.id.wt_shuf_disc, R.id.wt_prev to R.id.wt_prev_disc,
+            R.id.wt_next to R.id.wt_next_disc, R.id.wt_rep to R.id.wt_rep_disc, R.id.wt_play to R.id.wt_play_disc)
+        keys.forEach { (k, disc) ->
+            val play = k == R.id.wt_play
+            if (lk.square) {
+                rv.setInt(k, "setBackgroundResource", lk.key)
+                rv.setViewVisibility(disc, android.view.View.GONE)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    rv.setViewLayoutWidth(k, if (play) 58f else 46f, TypedValue.COMPLEX_UNIT_DIP)
+                    rv.setViewLayoutHeight(k, 38f, TypedValue.COMPLEX_UNIT_DIP)
+                }
+            } else {
+                rv.setInt(k, "setBackgroundResource", 0)
+                rv.setViewVisibility(disc, android.view.View.VISIBLE)
+                rv.setImageViewResource(disc, if (play) lk.playKey else lk.key)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    rv.setViewLayoutWidth(k, if (play) 50f else 44f, TypedValue.COMPLEX_UNIT_DIP)
+                    rv.setViewLayoutHeight(k, if (play) 50f else 44f, TypedValue.COMPLEX_UNIT_DIP)
+                }
+            }
+        }
+        rv.setImageViewResource(R.id.wt_play_icon, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        rv.setInt(R.id.wt_play_icon, "setColorFilter", lk.playIcon)
+        rv.setInt(R.id.wt_prev_icon, "setColorFilter", lk.icon)
+        rv.setInt(R.id.wt_next_icon, "setColorFilter", lk.icon)
+        rv.setInt(R.id.wt_shuf_icon, "setColorFilter", if (c.shuffleOn) lk.accent else lk.icon)
+        rv.setInt(R.id.wt_rep_icon, "setColorFilter", if (c.repeatOn) lk.accent else lk.icon)
+
+        rv.setOnClickPendingIntent(R.id.wt_prev, service(ctx, PlaybackService.ACTION_PREV, 11))
+        rv.setOnClickPendingIntent(R.id.wt_next, service(ctx, PlaybackService.ACTION_NEXT, 15))
+        rv.setOnClickPendingIntent(
+            R.id.wt_play,
+            when {
+                c.playlist.isEmpty() -> activity(ctx, "files", 101)
+                playing -> service(ctx, PlaybackService.ACTION_PAUSE, 13)
+                else -> service(ctx, PlaybackService.ACTION_PLAY, 12)
+            },
+        )
+        rv.setOnClickPendingIntent(R.id.wt_shuf, command(ctx, "shuffle", 0, 202))
+        rv.setOnClickPendingIntent(R.id.wt_rep, command(ctx, "repeat", 0, 203))
+        rv.setOnClickPendingIntent(R.id.wt_deck, activity(ctx, null, 100))
+        rv.setOnClickPendingIntent(R.id.wt_song, activity(ctx, null, 100))
+        rv.setOnClickPendingIntent(R.id.wt_bg, activity(ctx, null, 100))
+        return rv
+    }
+
+    /** The quality badge colour, like the app's (darker on the light faces). */
+    private fun tierColor(t: com.retroplay.player.player.Tier?, light: Boolean): Int = when (t) {
+        com.retroplay.player.player.Tier.HIRES -> if (light) 0xFFB07A00.toInt() else 0xFFFFC14D.toInt()
+        com.retroplay.player.player.Tier.LOSSLESS -> if (light) 0xFF1E7FB8.toInt() else 0xFF7FD3FF.toInt()
+        com.retroplay.player.player.Tier.HIGH -> if (light) 0xFF2E8B57.toInt() else 0xFF9BE3B0.toInt()
+        com.retroplay.player.player.Tier.STANDARD -> if (light) 0xFF5E6470.toInt() else 0xFFD8DEE8.toInt()
+        com.retroplay.player.player.Tier.LOW -> if (light) 0xFF6E7480.toInt() else 0xFFB0B6C0.toInt()
+        null -> if (light) 0xFFC0502A.toInt() else 0xFFFF9E80.toInt()
+    }
+
+    /**
+     * The tape widget's background, following the app: Silver brushed metal, Night dark navy with the cover faintly
+     * behind and a blue glow, Clear Shell light grey with the cover glowing at the top, Mixtape the blurred cover
+     * under a purple tint. Rounded corners and a thin edge.
+     */
+    private fun tapeBackground(id: com.retroplay.player.player.SkinId, wPx: Int, hPx: Int, d: Float, cover: android.graphics.Bitmap?): android.graphics.Bitmap {
+        val w = wPx.coerceAtLeast(16)
+        val h = hPx.coerceAtLeast(16)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        val rad = 18 * d
+        val box = android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat())
+        cv.clipPath(android.graphics.Path().apply { addRoundRect(box, rad, rad, android.graphics.Path.Direction.CW) })
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        fun vgrad(vararg cols: Int) {
+            p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(), cols, null, android.graphics.Shader.TileMode.CLAMP)
+            cv.drawRect(box, p)
+            p.shader = null
+        }
+        // the cover as a soft blur: an 8 x 8 copy stretched with filtering
+        val haze = cover?.takeIf { !it.isRecycled }?.let {
+            runCatching {
+                val src = if (Build.VERSION.SDK_INT >= 26 && it.config == android.graphics.Bitmap.Config.HARDWARE) it.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else it
+                android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createScaledBitmap(src, 32, 32, true), 8, 8, true)
+            }.getOrNull()
+        }
+        fun drawHaze(dst: android.graphics.RectF, alpha: Int) {
+            haze ?: return
+            p.alpha = alpha
+            cv.drawBitmap(haze, null, dst, p)
+            p.alpha = 255
+        }
+        val edge: Int
+        when (id) {
+            com.retroplay.player.player.SkinId.REEL_NIGHT -> {
+                vgrad(0xFF0B1322.toInt(), 0xFF04060B.toInt())
+                val side = maxOf(w, h) * 1.2f
+                drawHaze(android.graphics.RectF((w - side) / 2, (h - side) / 2, (w + side) / 2, (h + side) / 2), 46)
+                p.shader = android.graphics.RadialGradient(w * 0.65f, h * 0.2f, maxOf(w, h) * 0.7f,
+                    intArrayOf(0x592A5AA0, 0x002A5AA0), null, android.graphics.Shader.TileMode.CLAMP)
+                cv.drawRect(box, p); p.shader = null
+                edge = 0x663FE0FF
+            }
+            com.retroplay.player.player.SkinId.CASSETTE_MIX -> {
+                vgrad(0xFF5B3A8C.toInt(), 0xFF2B1F3F.toInt())
+                val side = maxOf(w, h) * 1.3f
+                drawHaze(android.graphics.RectF((w - side) / 2, (h - side) / 2, (w + side) / 2, (h + side) / 2), 230)
+                p.color = 0x521C1430; cv.drawRect(box, p)
+                p.shader = android.graphics.LinearGradient(0f, h * 0.4f, 0f, h.toFloat(), 0x001C1430, 0x8C1C1430.toInt(), android.graphics.Shader.TileMode.CLAMP)
+                cv.drawRect(box, p); p.shader = null
+                edge = 0x59FFD24A
+            }
+            com.retroplay.player.player.SkinId.CASSETTE_CLEAR -> {
+                val base = 0xFFE6E3DE.toInt()
+                vgrad(0xFFF0EDE8.toInt(), base)
+                drawHaze(android.graphics.RectF(-w * 0.35f, -h * 0.25f, w * 1.35f, h * 0.75f), 150)
+                p.shader = android.graphics.LinearGradient(0f, h * 0.25f, 0f, h * 0.8f, base and 0x00FFFFFF, base, android.graphics.Shader.TileMode.CLAMP)
+                cv.drawRect(box, p); p.shader = null
+                edge = 0xFFB0B4BA.toInt()
+            }
+            else -> {
+                vgrad(0xFFDCDEE1.toInt(), 0xFFCDD0D4.toInt(), 0xFFB9BCC1.toInt())
+                // fine brush lines
+                p.strokeWidth = maxOf(1f, d * 0.5f)
+                val rnd = java.util.Random(7)
+                var y = 0f
+                while (y < h) {
+                    p.color = if (rnd.nextBoolean()) 0x14FFFFFF else 0x0F000000
+                    cv.drawLine(0f, y, w.toFloat(), y, p)
+                    y += d * (1.2f + rnd.nextFloat() * 1.6f)
+                }
+                edge = 0xFF8C9096.toInt()
+            }
+        }
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = d
+        p.color = edge
+        cv.drawRoundRect(android.graphics.RectF(d / 2, d / 2, w - d / 2, h - d / 2), rad, rad, p)
+        return bmp
     }
 
     /** Splits the title into pieces of at most [max] chars, breaking at spaces where possible. */

@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -199,6 +200,13 @@ private val MIX = ReelLook(
 
 private val LocalReel = staticCompositionLocalOf { SILVER }
 
+private fun lookFor(id: SkinId) = when (id) {
+    SkinId.REEL_NIGHT -> NIGHT
+    SkinId.CASSETTE_CLEAR -> CLEAR
+    SkinId.CASSETTE_MIX -> MIX
+    else -> SILVER
+}
+
 // Silver deck colours
 private val METAL_TOP = Color(0xFFD5D7DA)
 private val METAL_BOTTOM = Color(0xFFBDC0C4)
@@ -249,12 +257,7 @@ private fun packR(share: Float): Float = sqrt(HUB * HUB + (FULL * FULL - HUB * H
 @Composable
 fun ReelScreen(c: PlayerController) {
     val ctx = LocalContext.current
-    val look = when (c.skin) {
-        SkinId.REEL_NIGHT -> NIGHT
-        SkinId.CASSETTE_CLEAR -> CLEAR
-        SkinId.CASSETTE_MIX -> MIX
-        else -> SILVER
-    }
+    val look = lookFor(c.skin)
     var panel by rememberSaveable { mutableStateOf(VinylPanel.NONE) }
     BackHandler(panel != VinylPanel.NONE) { panel = VinylPanel.NONE }
     val toggle = { p: VinylPanel -> panel = if (panel == p) VinylPanel.NONE else p }
@@ -548,6 +551,97 @@ private const val HEAD_LEN = 84f   // head length along the tape, in u
 private const val HEAD_DEEP = 46f  // head depth, in u
 private const val HEAD_OUT = 0.75f // share of the head beyond the straight guide-capstan line (its face is there)
 
+/** The deck: tape, reels, guide roller, head (with the counter) and capstan; [o] = the deck's top-left, [d] = its width. */
+private fun DrawScope.drawDeck(
+    look: ReelLook, geo: DeckGeo, o: Offset, d: Float, frac: Float, angT: Float, angB: Float, reel: ImageBitmap?,
+    measurer: TextMeasurer, counter: Pair<String, String>, heldTape: Boolean,
+) {
+    val r = geo.r * d
+    val u = r / 124f
+    val ct = o + geo.t * d
+    val cb = o + geo.b * d
+    val pt = packR(frac) * r
+    val pb = packR(1f - frac) * r
+    val tp = tapePts(geo, o, d, frac)
+
+    // tape path (under the reels: the front flange hides it where it winds on)
+    val tape = Path().apply {
+        moveTo(tp.a.x, tp.a.y); lineTo(tp.g1.x, tp.g1.y); lineTo(tp.h1.x, tp.h1.y); lineTo(tp.h2.x, tp.h2.y)
+        lineTo(tp.c1.x, tp.c1.y); quadraticTo(tp.q.x, tp.q.y, tp.c2.x, tp.c2.y); lineTo(tp.b.x, tp.b.y)
+    }
+    drawPath(tape, look.tapeLine, style = Stroke(3.2f * u, join = StrokeJoin.Round))
+    drawPath(
+        Path().apply { moveTo(tp.a.x, tp.a.y); lineTo(tp.g1.x, tp.g1.y); lineTo(tp.h1.x, tp.h1.y) },
+        Color.White.copy(alpha = 0.22f), style = Stroke(0.7f * u),
+    )
+    if (heldTape) drawPath(tape, look.accent.copy(alpha = 0.35f), style = Stroke(7f * u, join = StrokeJoin.Round))
+
+    // reels
+    drawReel(look, cb, r, pb, angB, reel, u)
+    drawReel(look, ct, r, pt, angT, reel, u)
+
+    // guide roller
+    val g = o + geo.guide * d
+    val gr = 9f * u
+    drawCircle(Color.Black.copy(alpha = 0.35f), gr + 5 * u, g + Offset(0f, 2 * u))
+    drawCircle(look.post, gr + 4 * u, g)
+    drawCircle(chromeBrush(g, gr), gr, g)
+    drawCircle(look.postDot, 2.5f * u, g)
+    // head block: lies along the tape, face on it, with the elapsed-time counter in a window
+    run {
+        val (el, tot) = counter
+        val L = HEAD_LEN * u
+        val D = HEAD_DEEP * u
+        // local frame: x along the tape, y inward (away from the tape)
+        val ang = tp.headAng
+        val ar = Math.toRadians(ang.toDouble())
+        // local +y on screen is (-sin, cos): is it the inward side?
+        val flip = (-sin(ar) * tp.headIn.x + cos(ar) * tp.headIn.y) < 0
+        val c0 = tp.headAt
+        rotate(ang, c0) {
+            val sgn = if (flip) -1f else 1f   // which local y side the face (outer side) is on
+            val top = if (sgn > 0) -(1f - HEAD_OUT) * D else -HEAD_OUT * D
+            drawRoundRect(Color.Black.copy(alpha = 0.35f), c0 + Offset(-L / 2, top + 3 * u), Size(L, D), CornerRadius(8 * u))
+            drawRoundRect(look.headBody, c0 + Offset(-L / 2, top), Size(L, D), CornerRadius(8 * u))
+            // the chrome face where the tape wraps, with the head gap
+            val fy = if (sgn > 0) HEAD_OUT * D - 7 * u else -HEAD_OUT * D
+            drawRoundRect(chromeBrush(c0 + Offset(0f, fy + 3.5f * u), L * 0.4f), c0 + Offset(-L * 0.32f, fy), Size(L * 0.64f, 7 * u), CornerRadius(3 * u))
+            drawLine(Color(0xFF222222), c0 + Offset(0f, fy), c0 + Offset(0f, fy + 7 * u), u)
+        }
+        // the counter, kept upright enough to read
+        // the counter in the middle of the body, clear of the chrome face
+        val cIn = c0 + tp.headIn * ((HEAD_OUT * D - 7 * u - (1f - HEAD_OUT) * D) / 2f - u)
+        var ta = ang
+        while (ta > 90f) ta -= 180f
+        while (ta < -90f) ta += 180f
+        rotate(ta, cIn) {
+            val big = measurer.measure(el, TextStyle(color = Color.White, fontSize = (14f * u).toSp(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace))
+            val small = measurer.measure(tot, TextStyle(color = look.headText, fontSize = (9f * u).toSp(), fontFamily = FontFamily.Monospace))
+            // one line: the elapsed time big, the length small after it
+            val gapX = 3 * u
+            val ww = big.size.width + gapX + small.size.width + 10 * u
+            val hh = big.size.height + 2 * u
+            drawRoundRect(Color(0xFF07080A), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u))
+            drawRoundRect(Color(0xFF55585E), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u), style = Stroke(0.8f * u))
+            val x0 = cIn.x - ww / 2 + 5 * u
+            drawText(big, topLeft = Offset(x0, cIn.y - big.size.height / 2f))
+            drawText(small, topLeft = Offset(x0 + big.size.width + gapX,
+                cIn.y - big.size.height / 2f + big.firstBaseline - small.firstBaseline))
+        }
+    }
+    // capstan + pinch roller
+    val cap = o + geo.capstan * d
+    val cr = 9f * u
+    val pin = cap + turnBy(Offset(16f, 15f) * u, geo.headTurn)
+    drawCircle(Color.Black.copy(alpha = 0.4f), 15 * u, pin + Offset(0f, 2 * u))
+    drawCircle(look.pinch, 14 * u, pin)
+    drawCircle(Color.Black, 14 * u, pin, style = Stroke(u))
+    drawCircle(look.post, 5 * u, pin)
+    drawCircle(Color.Black.copy(alpha = 0.35f), cr + u, cap + Offset(0f, 2 * u))
+    drawCircle(chromeBrush(cap, cr), cr, cap)
+    drawCircle(look.postDot, 3 * u, cap)
+}
+
 /** Distance from [p] to the polyline through [pts]. */
 private fun distToLine(p: Offset, pts: List<Offset>): Float {
     var best = Float.MAX_VALUE
@@ -682,86 +776,8 @@ private fun ReelDeckCanvas(
         val u = r / 124f
         val ct = o + geo.t * d
         val cb = o + geo.b * d
-        val pt = packR(frac) * r
-        val pb = packR(1f - frac) * r
         val tp = tapePts(geo, o, d, frac)
-
-        // tape path (under the reels: the front flange hides it where it winds on)
-        val tape = Path().apply {
-            moveTo(tp.a.x, tp.a.y); lineTo(tp.g1.x, tp.g1.y); lineTo(tp.h1.x, tp.h1.y); lineTo(tp.h2.x, tp.h2.y)
-            lineTo(tp.c1.x, tp.c1.y); quadraticTo(tp.q.x, tp.q.y, tp.c2.x, tp.c2.y); lineTo(tp.b.x, tp.b.y)
-        }
-        drawPath(tape, look.tapeLine, style = Stroke(3.2f * u, join = StrokeJoin.Round))
-        drawPath(
-            Path().apply { moveTo(tp.a.x, tp.a.y); lineTo(tp.g1.x, tp.g1.y); lineTo(tp.h1.x, tp.h1.y) },
-            Color.White.copy(alpha = 0.22f), style = Stroke(0.7f * u),
-        )
-        if (bubble?.first == HELD_TAPE) drawPath(tape, look.accent.copy(alpha = 0.35f), style = Stroke(7f * u, join = StrokeJoin.Round))
-
-        // reels
-        drawReel(look, cb, r, pb, angB(), reel, u)
-        drawReel(look, ct, r, pt, angT(), reel, u)
-
-        // guide roller
-        val g = o + geo.guide * d
-        val gr = 9f * u
-        drawCircle(Color.Black.copy(alpha = 0.35f), gr + 5 * u, g + Offset(0f, 2 * u))
-        drawCircle(look.post, gr + 4 * u, g)
-        drawCircle(chromeBrush(g, gr), gr, g)
-        drawCircle(look.postDot, 2.5f * u, g)
-        // head block: lies along the tape, face on it, with the elapsed-time counter in a window
-        run {
-            val (el, tot) = counter()
-            val L = HEAD_LEN * u
-            val D = HEAD_DEEP * u
-            // local frame: x along the tape, y inward (away from the tape)
-            val ang = tp.headAng
-            val ar = Math.toRadians(ang.toDouble())
-            // local +y on screen is (-sin, cos): is it the inward side?
-            val flip = (-sin(ar) * tp.headIn.x + cos(ar) * tp.headIn.y) < 0
-            val c0 = tp.headAt
-            rotate(ang, c0) {
-                val sgn = if (flip) -1f else 1f   // which local y side the face (outer side) is on
-                val top = if (sgn > 0) -(1f - HEAD_OUT) * D else -HEAD_OUT * D
-                drawRoundRect(Color.Black.copy(alpha = 0.35f), c0 + Offset(-L / 2, top + 3 * u), Size(L, D), CornerRadius(8 * u))
-                drawRoundRect(look.headBody, c0 + Offset(-L / 2, top), Size(L, D), CornerRadius(8 * u))
-                // the chrome face where the tape wraps, with the head gap
-                val fy = if (sgn > 0) HEAD_OUT * D - 7 * u else -HEAD_OUT * D
-                drawRoundRect(chromeBrush(c0 + Offset(0f, fy + 3.5f * u), L * 0.4f), c0 + Offset(-L * 0.32f, fy), Size(L * 0.64f, 7 * u), CornerRadius(3 * u))
-                drawLine(Color(0xFF222222), c0 + Offset(0f, fy), c0 + Offset(0f, fy + 7 * u), u)
-            }
-            // the counter, kept upright enough to read
-            // the counter in the middle of the body, clear of the chrome face
-            val cIn = c0 + tp.headIn * ((HEAD_OUT * D - 7 * u - (1f - HEAD_OUT) * D) / 2f - u)
-            var ta = ang
-            while (ta > 90f) ta -= 180f
-            while (ta < -90f) ta += 180f
-            rotate(ta, cIn) {
-                val big = measurer.measure(el, TextStyle(color = Color.White, fontSize = (14f * u).toSp(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace))
-                val small = measurer.measure(tot, TextStyle(color = look.headText, fontSize = (9f * u).toSp(), fontFamily = FontFamily.Monospace))
-                // one line: the elapsed time big, the length small after it
-                val gapX = 3 * u
-                val ww = big.size.width + gapX + small.size.width + 10 * u
-                val hh = big.size.height + 2 * u
-                drawRoundRect(Color(0xFF07080A), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u))
-                drawRoundRect(Color(0xFF55585E), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u), style = Stroke(0.8f * u))
-                val x0 = cIn.x - ww / 2 + 5 * u
-                drawText(big, topLeft = Offset(x0, cIn.y - big.size.height / 2f))
-                drawText(small, topLeft = Offset(x0 + big.size.width + gapX,
-                    cIn.y - big.size.height / 2f + big.firstBaseline - small.firstBaseline))
-            }
-        }
-        // capstan + pinch roller
-        val cap = o + geo.capstan * d
-        val cr = 9f * u
-        val pin = cap + turnBy(Offset(16f, 15f) * u, geo.headTurn)
-        drawCircle(Color.Black.copy(alpha = 0.4f), 15 * u, pin + Offset(0f, 2 * u))
-        drawCircle(look.pinch, 14 * u, pin)
-        drawCircle(Color.Black, 14 * u, pin, style = Stroke(u))
-        drawCircle(look.post, 5 * u, pin)
-        drawCircle(Color.Black.copy(alpha = 0.35f), cr + u, cap + Offset(0f, 2 * u))
-        drawCircle(chromeBrush(cap, cr), cr, cap)
-        drawCircle(look.postDot, 3 * u, cap)
+        drawDeck(look, geo, o, d, frac, angT(), angB(), reel, measurer, counter(), bubble?.first == HELD_TAPE)
 
         // the position bubble while winding
         bubble?.let { (what, text) ->
@@ -2171,3 +2187,66 @@ private fun NeonSpectrum(c: PlayerController, modifier: Modifier) {
     }
 }
 
+// ====================================================================== home-screen widget picture
+
+private var wLabelSrc: Bitmap? = null
+private var wLabelImg: ImageBitmap? = null
+private var wPhotoRev = -1
+private var wPhoto: ImageBitmap? = null
+
+/** Width / height of the widget picture for [id]: the landscape reel deck, or the cassette (with room for its tilt). */
+internal fun tapeWidgetAspect(id: SkinId): Float = if (lookFor(id).cassette) 1.62f else 1.05f / GEO_LANDSCAPE.aspect
+
+/**
+ * The home-screen widget's picture for the tape skins, drawn with the app's own code: RetroReel's reels, tape and
+ * head (with the counter), or RetroCassette's cassette. [label] is the cover (or printed label), [hPx] its height.
+ */
+internal fun tapeWidgetPicture(ctx: android.content.Context, c: PlayerController, label: Bitmap?, hPx: Int): Bitmap {
+    val look = lookFor(c.skin)
+    val h = hPx.coerceAtLeast(16)
+    val w = (h * tapeWidgetAspect(c.skin)).roundToInt()
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    if (label !== wLabelSrc) { wLabelSrc = label; wLabelImg = label?.asImageBitmap() }
+    val lab = wLabelImg
+    val t = c.currentTrack
+    val radio = t?.isStream == true
+    val frac = when {
+        radio -> 0.5f
+        c.durationMs > 0 -> (c.positionMs.toFloat() / c.durationMs).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val sec = c.positionMs / 1000f
+    val angT = -(sec * 54f / packR(frac)) % 360f
+    val angB = (37f - sec * 54f / packR(1f - frac)) % 360f
+    val measurer = TextMeasurer(androidx.compose.ui.text.font.createFontFamilyResolver(ctx), androidx.compose.ui.unit.Density(1f), LayoutDirection.Ltr)
+    val counter = formatTime(c.positionMs) to (if (radio) "LIVE" else if (c.durationMs > 0) formatTime(c.durationMs) else "--:--")
+    val img = bmp.asImageBitmap()
+    androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+        androidx.compose.ui.unit.Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(img), Size(w.toFloat(), h.toFloat()),
+    ) {
+        if (look.cassette) {
+            val cl = if (look.kind == LookKind.MIX) CAS_MIX else CAS_CLEAR
+            val sc = min(w * 0.94f / CAS_W, h * 0.9f / CAS_H)
+            val g = CasGeo(Offset((w - CAS_W * sc) / 2f, (h - CAS_H * sc) / 2f), sc)
+            rotate(cl.tilt, g.center) {
+                drawCassette(cl, look, g, lab, t?.let { it.title.ifBlank { it.display } } ?: "RetroCassette", t?.artist.orEmpty(), t?.album.orEmpty(),
+                    frac, angB, angT, measurer)
+            }
+        } else {
+            val geo = GEO_LANDSCAPE
+            val d = h / geo.aspect
+            val rPx = (geo.r * d).roundToInt().coerceAtLeast(8)
+            val photo = if (c.reelStyle == RecordStyle.PHOTO) {
+                if (wPhotoRev != c.reelPhotoRev) {
+                    wPhoto = runCatching { RecordPhoto.load(ctx, RecordPhoto.REEL)?.asImageBitmap() }.getOrNull()
+                    wPhotoRev = c.reelPhotoRev
+                }
+                wPhoto
+            } else null
+            val face = ReelFace(c.reelStyle, c.reelColor, photo)
+            val reel = runCatching { reelBitmap(look.silver, rPx, lab, face) }.getOrNull()
+            drawDeck(look, geo, Offset(w - d, 0f), d, frac, angT, angB, reel, measurer, counter, false)
+        }
+    }
+    return bmp
+}
