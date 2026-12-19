@@ -215,7 +215,8 @@ object WidgetUpdater {
             com.retroplay.player.player.SkinId.GRAPHITE -> intArrayOf(R.drawable.widget_btn_graphite, R.drawable.widget_lcd_graphite,
                 R.drawable.widget_face_graphite, R.drawable.widget_title_graphite, R.drawable.widget_stripes_graphite)
             com.retroplay.player.player.SkinId.VINYL, com.retroplay.player.player.SkinId.REEL_SILVER,
-            com.retroplay.player.player.SkinId.REEL_NIGHT -> intArrayOf(R.drawable.widget_btn_vinyl, R.drawable.widget_lcd_vinyl,
+            com.retroplay.player.player.SkinId.REEL_NIGHT, com.retroplay.player.player.SkinId.CASSETTE_CLEAR,
+            com.retroplay.player.player.SkinId.CASSETTE_MIX -> intArrayOf(R.drawable.widget_btn_vinyl, R.drawable.widget_lcd_vinyl,
                 R.drawable.widget_face_vinyl, R.drawable.widget_title_vinyl, R.drawable.widget_stripes_vinyl)
         }
         val btnBg = res[0]

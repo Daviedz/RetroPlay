@@ -54,6 +54,8 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
     // RetroVinyl: dialogs (audio info, updates, help) in the skin's dark navy and gold instead of the light default
     val dialogColors = when {
         skin.id == com.retroplay.player.player.SkinId.REEL_SILVER -> ReelSilverDialogColors
+        skin.id == com.retroplay.player.player.SkinId.CASSETTE_CLEAR -> ReelSilverDialogColors
+        skin.id == com.retroplay.player.player.SkinId.CASSETTE_MIX -> CassetteMixDialogColors
         skin.id == com.retroplay.player.player.SkinId.REEL_NIGHT -> ReelNightDialogColors
         skin.isVinyl -> VinylDialogColors
         else -> lightColorScheme()
@@ -175,6 +177,13 @@ private val ReelSilverDialogColors = darkColorScheme(
     surface = Color(0xFF2A2C30), onSurface = Color(0xFFF4F4F4), onSurfaceVariant = Color(0xFFB9BCC1),
     surfaceContainer = Color(0xFF2A2C30), surfaceContainerHigh = Color(0xFF2A2C30), surfaceContainerHighest = Color(0xFF34363B),
     background = Color(0xFF1C1D20), onBackground = Color(0xFFF4F4F4),
+)
+
+private val CassetteMixDialogColors = darkColorScheme(
+    primary = Color(0xFFFFD24A), onPrimary = Color(0xFF3A2400),
+    surface = Color(0xFF2E2148), onSurface = Color(0xFFFFFFFF), onSurfaceVariant = Color(0xFFCBBEE6),
+    surfaceContainer = Color(0xFF2E2148), surfaceContainerHigh = Color(0xFF2E2148), surfaceContainerHighest = Color(0xFF3A2C58),
+    background = Color(0xFF1C1430), onBackground = Color(0xFFFFFFFF),
 )
 
 private val ReelNightDialogColors = darkColorScheme(

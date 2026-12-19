@@ -47,7 +47,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 enum class SkinId(val label: String) { CLASSIC("Classic Pixel"), MODERN("Chrome 2K"), GRAPHITE("Graphite"), VINYL("RetroVinyl"),
-    REEL_SILVER("RetroReel Silver"), REEL_NIGHT("RetroReel Night") }
+    REEL_SILVER("RetroReel Silver"), REEL_NIGHT("RetroReel Night"),
+    CASSETTE_CLEAR("RetroCassette Clear"), CASSETTE_MIX("RetroCassette Mixtape") }
 
 /**
  * All player state lives here (Compose snapshot state), owned by the Application so the

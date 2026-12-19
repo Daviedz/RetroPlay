@@ -17,6 +17,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -135,13 +139,25 @@ import kotlin.math.sqrt
  * see-through reels, cyan neon).
  */
 
+private enum class LookKind { SILVER, NIGHT, CLEAR, MIX }
+
+/**
+ * One look of the tape family. [silver]: metal piano keys, solid format badge, VU-style meters (Studio Silver and the
+ * Clear Shell cassette). [light]: a light background (dark status-bar icons).
+ */
 private class ReelLook(
     val silver: Boolean,
     val text: Color, val dim: Color, val accent: Color,
     val tape: List<Color>, val tapeRing: Color, val tapeEdge: Color, val tapeLine: Color,
     val post: Color, val postDot: Color, val headBody: Color, val headText: Color, val pinch: Color,
     val plate: Color,
-)
+    val kind: LookKind = LookKind.SILVER,
+    val light: Boolean = false,
+    val keyText: Color = Color(0xFF9FE8FF),
+    val titleFont: FontFamily? = null,
+) {
+    val cassette get() = kind == LookKind.CLEAR || kind == LookKind.MIX
+}
 
 private val SILVER = ReelLook(
     silver = true,
@@ -153,12 +169,32 @@ private val SILVER = ReelLook(
 )
 
 private val NIGHT = ReelLook(
-    silver = false,
+    silver = false, kind = LookKind.NIGHT,
     text = Color(0xFFEEF8FF), dim = Color(0xFF8AA4B8), accent = Color(0xFF3FE0FF),
     tape = listOf(Color(0xFF151820), Color(0xFF262B36), Color(0xFF0B0D12)),
     tapeRing = Color(0x1478B4FF), tapeEdge = Color(0x553FE0FF), tapeLine = Color(0xFF3A4252),
     post = Color(0xFF1C2330), postDot = Color(0xFF3FE0FF), headBody = Color(0xFF151A24), headText = Color(0xFF3FE0FF),
     pinch = Color(0xFF0A0A0A), plate = Color(0xFF3FE0FF),
+)
+
+/** RetroCassette Clear Shell: a see-through cassette on a light desk, red accent. */
+private val CLEAR = ReelLook(
+    silver = true, kind = LookKind.CLEAR, light = true,
+    text = Color(0xFF1E1E22), dim = Color(0xFF5E5E66), accent = Color(0xFFE8402D),
+    tape = listOf(Color(0xFF5A3B29), Color(0xFF6E4A33), Color(0xFF3C2719)),
+    tapeRing = Color(0x22000000), tapeEdge = Color(0xFF2B1C12), tapeLine = Color(0xFF3A2516),
+    post = Color(0xFF3A3C40), postDot = Color(0xFF333333), headBody = Color(0xFF2A2C30), headText = Color(0xFF9AA0A8),
+    pinch = Color(0xFF141414), plate = Color(0xFF2A2A2E), keyText = Color(0xFF222222),
+)
+
+/** RetroCassette Mixtape: a yellow cassette with a handwritten label over the blurred cover, yellow accent. */
+private val MIX = ReelLook(
+    silver = false, kind = LookKind.MIX,
+    text = Color(0xFFFFFFFF), dim = Color(0xB8FFFFFF), accent = Color(0xFFFFD24A),
+    tape = listOf(Color(0xFF5A3B29), Color(0xFF6E4A33), Color(0xFF3C2719)),
+    tapeRing = Color(0x22000000), tapeEdge = Color(0xFF2B1C12), tapeLine = Color(0xFF3A2516),
+    post = Color(0xFF3A3C40), postDot = Color(0xFF333333), headBody = Color(0xFF2A2C30), headText = Color(0xFF9AA0A8),
+    pinch = Color(0xFF141414), plate = Color(0xFFFFFFFF), keyText = Color(0xFFFFFFFF), titleFont = FontFamily.Cursive,
 )
 
 private val LocalReel = staticCompositionLocalOf { SILVER }
@@ -193,7 +229,7 @@ private val GEO_PORTRAIT = DeckGeo(
 /** Landscape: a wide deck so the reels fill the height: take-up reel top right, supply reel left, the tape along the bottom. */
 private val GEO_LANDSCAPE = DeckGeo(
     aspect = 0.752f, t = Offset(0.729f, 0.286f), b = Offset(0.2105f, 0.436f), r = 0.2556f,
-    guide = Offset(0.902f, 0.612f), head = Offset(0.7199f, 0.6506f), headTurn = 48.95f, capstan = Offset(0.526f, 0.657f),
+    guide = Offset(0.902f, 0.612f), head = Offset(0.67f, 0.65f), headTurn = 48.95f, capstan = Offset(0.425f, 0.645f),
     screws = listOf(Offset(0.97f, 0.04f), Offset(0.97f, 0.72f)),
 )
 
@@ -213,7 +249,12 @@ private fun packR(share: Float): Float = sqrt(HUB * HUB + (FULL * FULL - HUB * H
 @Composable
 fun ReelScreen(c: PlayerController) {
     val ctx = LocalContext.current
-    val look = if (c.skin == SkinId.REEL_NIGHT) NIGHT else SILVER
+    val look = when (c.skin) {
+        SkinId.REEL_NIGHT -> NIGHT
+        SkinId.CASSETTE_CLEAR -> CLEAR
+        SkinId.CASSETTE_MIX -> MIX
+        else -> SILVER
+    }
     var panel by rememberSaveable { mutableStateOf(VinylPanel.NONE) }
     BackHandler(panel != VinylPanel.NONE) { panel = VinylPanel.NONE }
     val toggle = { p: VinylPanel -> panel = if (panel == p) VinylPanel.NONE else p }
@@ -236,9 +277,14 @@ fun ReelScreen(c: PlayerController) {
     }
     val face = remember(c.reelStyle, c.reelColor, reelPhoto) { ReelFace(c.reelStyle, c.reelColor, reelPhoto) }
     val openStyle = { panel = VinylPanel.RECORD }
-    // Night: the cover very faintly behind everything (a tiny copy stretched = soft blur)
+    // the head's counter: elapsed, and the length under it (LIVE for radio)
+    val counter = {
+        val radio = c.currentTrack?.isStream == true
+        formatTime(c.positionMs) to (if (radio) "LIVE" else if (c.durationMs > 0) formatTime(c.durationMs) else "--:--")
+    }
+    // Night / the cassettes: the cover behind everything (a tiny copy stretched = soft blur)
     val haze = remember(label, look) {
-        if (look.silver) null else label?.let {
+        if (look.kind == LookKind.SILVER) null else label?.let {
             runCatching {
                 val b = Bitmap.createScaledBitmap(it.asAndroidBitmap(), 32, 32, true)
                 Bitmap.createScaledBitmap(b, 8, 8, true).asImageBitmap()
@@ -299,10 +345,10 @@ fun ReelScreen(c: PlayerController) {
     val landscape = conf.screenWidthDp > conf.screenHeightDp
     // Studio Silver in portrait: light metal under the status bar, so dark status icons while it is shown
     val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(look.silver, landscape) {
+    androidx.compose.runtime.DisposableEffect(look, landscape) {
         val win = view.context.findActivity()?.window
         val ctl = win?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
-        ctl?.isAppearanceLightStatusBars = look.silver && !landscape
+        ctl?.isAppearanceLightStatusBars = look.light || (look.kind == LookKind.SILVER && !landscape)
         onDispose { ctl?.isAppearanceLightStatusBars = false }
     }
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
@@ -317,16 +363,27 @@ fun ReelScreen(c: PlayerController) {
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize().blur(if (covered) 26.dp else 0.dp)
-                    .drawBehind { if (look.silver) drawRect(Brush.verticalGradient(listOf(PANEL_TOP, PANEL_BOTTOM))) else drawNightBackground(haze) }
+                    .drawBehind {
+                        when (look.kind) {
+                            LookKind.SILVER -> drawRect(Brush.verticalGradient(listOf(PANEL_TOP, PANEL_BOTTOM)))
+                            LookKind.NIGHT -> drawNightBackground(haze)
+                            LookKind.CLEAR -> drawClearBackground(haze)
+                            LookKind.MIX -> drawMixBackground(haze)
+                        }
+                    }
             ) {
                 if (landscape) {
                     // ------------------------------------------------------------ landscape
                     Row(Modifier.fillMaxSize()) {
-                        // the deck gets most of the width: reels as tall as the screen
-                        BoxWithConstraints(Modifier.fillMaxHeight().width(
+                        // the deck gets most of the width: reels (or the cassette) as tall as the screen
+                        if (look.cassette) BoxWithConstraints(Modifier.fillMaxHeight().width(
+                            (conf.screenHeightDp.dp * 1.55f).coerceAtMost(conf.screenWidthDp.dp * 0.58f)
+                        )) {
+                            CassetteArea(c, look, maxWidth, maxHeight, label, angB, angT, shownFrac, wind, top = 8.dp, counter = counter)
+                        } else BoxWithConstraints(Modifier.fillMaxHeight().width(
                             (conf.screenHeightDp.dp / GEO_LANDSCAPE.aspect).coerceAtMost(conf.screenWidthDp.dp * 0.62f)
                         )) {
-                            DeckArea(look, GEO_LANDSCAPE, maxWidth, maxHeight, label, face, angT, angB, shownFrac, wind, top = 8.dp, onLongPress = openStyle)
+                            DeckArea(look, GEO_LANDSCAPE, maxWidth, maxHeight, label, face, angT, angB, shownFrac, wind, top = 8.dp, onLongPress = openStyle, counter = counter)
                         }
                         Column(
                             Modifier.weight(1f).fillMaxHeight().then(insets).padding(start = 12.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -335,7 +392,7 @@ fun ReelScreen(c: PlayerController) {
                             ReelSongInfo(c, titleSize = 20)
                             ReelFormat(c)
                             Spacer(Modifier.weight(1f))
-                            ReelSeek(c)
+                            ReelVolume(c)
                             ReelControls(c, landscape = true)
                             MenuButtons(menu, vertical = false, modifier = Modifier.fillMaxWidth())
                             ReelVis(c, Modifier.fillMaxWidth().height(46.dp))
@@ -349,23 +406,25 @@ fun ReelScreen(c: PlayerController) {
                         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                         val restMin = 318.dp
                         val fullW = maxWidth
-                        val deckH = (maxWidth * GEO_PORTRAIT.aspect).coerceAtMost(maxHeight - bottom - restMin).coerceAtLeast(maxWidth * 0.9f)
+                        val deckH = if (look.cassette) statusTop + CAS_TOP + (maxWidth - CAS_SIDE * 2) / CAS_ASPECT + CAS_BOTTOM + 8.dp
+                        else (maxWidth * GEO_PORTRAIT.aspect).coerceAtMost(maxHeight - bottom - restMin).coerceAtLeast(maxWidth * 0.9f)
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxWidth().height(deckH)) {
-                                DeckArea(look, GEO_PORTRAIT, fullW, deckH, label, face, angT, angB, shownFrac, wind, top = statusTop + 10.dp, onLongPress = openStyle)
+                                if (look.cassette) CassetteArea(c, look, fullW, deckH, label, angB, angT, shownFrac, wind, top = statusTop + 10.dp, counter = counter)
+                                else DeckArea(look, GEO_PORTRAIT, fullW, deckH, label, face, angT, angB, shownFrac, wind, top = statusTop + 10.dp, onLongPress = openStyle, counter = counter)
                             }
                             Column(
                                 Modifier.weight(1f).fillMaxWidth()
                                     .drawBehind {
-                                        if (look.silver) drawRect(Color(0xFF8C9096), Offset.Zero, Size(size.width, 2.dp.toPx()))
+                                        if (look.kind == LookKind.SILVER) drawRect(Color(0xFF8C9096), Offset.Zero, Size(size.width, 2.dp.toPx()))
                                     }
-                                    .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = bottom + 6.dp),
+                                    .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = bottom + if (look.cassette) 22.dp else 6.dp),
                             ) {
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
                                         ReelSongInfo(c, titleSize = 26)
                                         ReelFormat(c)
-                                        ReelSeek(c)
+                                        ReelVolume(c)
                                         ReelControls(c, landscape = false) { MenuFold(c, menu, Modifier) }
                                     }
                                 }
@@ -414,13 +473,13 @@ private class ReelMenu(
 private fun DeckArea(
     look: ReelLook, geo: DeckGeo, w: Dp, h: Dp, label: ImageBitmap?, face: ReelFace,
     angT: androidx.compose.runtime.MutableFloatState, angB: androidx.compose.runtime.MutableFloatState,
-    frac: Float, wind: ReelWind, top: Dp, onLongPress: () -> Unit,
+    frac: Float, wind: ReelWind, top: Dp, onLongPress: () -> Unit, counter: () -> Pair<String, String>,
 ) {
     // The deck is anchored to the right edge; on a short screen it shrinks towards it
     val wd = min(w.value, h.value / geo.aspect).dp
     val ox = w - wd
     Box(Modifier.fillMaxSize().drawBehind { if (look.silver) drawBrushedMetal(geo, ox.toPx(), wd.toPx()) }) {
-        ReelDeckCanvas(look, geo, Modifier.fillMaxSize(), ox, wd, label, face, { angT.floatValue }, { angB.floatValue }, frac, wind, onLongPress)
+        ReelDeckCanvas(look, geo, Modifier.fillMaxSize(), ox, wd, label, face, { angT.floatValue }, { angB.floatValue }, frac, wind, onLongPress, counter)
         Column(Modifier.padding(start = 22.dp, top = top)) {
             Text(
                 if (look.silver) "RetroReel" else "RETROREEL", color = look.plate, fontSize = 15.sp,
@@ -437,6 +496,8 @@ private fun DeckArea(
 /** The tape's corner points, in px: off the take-up reel, round the guide, past the head, round the capstan, onto the supply reel. */
 private class TapePts(
     val a: Offset, val g1: Offset, val h1: Offset, val h2: Offset, val c1: Offset, val q: Offset, val c2: Offset, val b: Offset,
+    /** The head: the middle of its face (on the tape), its angle (along the tape, degrees) and the side its body is on. */
+    val headAt: Offset, val headAng: Float, val headIn: Offset,
 )
 
 private fun turnBy(v: Offset, deg: Float): Offset {
@@ -460,14 +521,32 @@ private fun tapePts(geo: DeckGeo, o: Offset, d: Float, frac: Float): TapePts {
     val tn = geo.headTurn
     val a = tangent(ct, pt, Offset(g.x + gr, g.y)) { p1, p2 -> p1.x > p2.x }
     val g1 = Offset(g.x + gr, g.y + 2 * u)
-    val h1 = head + turnBy(Offset(-12f, -18f) * u, tn)
-    val h2 = head + turnBy(Offset(-30f, 6f) * u, tn)
-    val c1 = cap + turnBy(Offset(cr * 0.7f, -cr * 0.7f), tn)
-    val q = cap + turnBy(Offset(cr + 2 * u, 4 * u), tn)
-    val c2 = cap + turnBy(Offset(-2 * u, cr), tn)
+    // the tape is held between the capstan and the pinch roller, where they meet
+    val pinOff = turnBy(Offset(16f, 15f) * u, tn)
+    val c1 = cap + pinOff / pinOff.getDistance() * cr
+    val q = c1
+    val c2 = c1
     val b = tangent(cb, pb, c2) { p1, p2 -> p1.y > p2.y }
-    return TapePts(a, g1, h1, h2, c1, q, c2, b)
+    // the tape runs straight from the guide to the capstan; the head touches it from the outside (away from the reels)
+    val run = c1 - g1
+    val len = run.getDistance()
+    val dir = run / len
+    var nIn = Offset(-dir.y, dir.x)
+    val mid = (ct + cb) / 2f
+    if ((mid.x - g1.x) * nIn.x + (mid.y - g1.y) * nIn.y < 0f) nIn = -nIn
+    val tH = (((head.x - g1.x) * dir.x + (head.y - g1.y) * dir.y) / len).coerceIn(0.3f, 0.7f)
+    val at = g1 + run * tH
+    // the head stands across that line, pushed out, and the tape bends round its outer (chrome) face
+    val face = -nIn * (HEAD_OUT * HEAD_DEEP * u)
+    val h1 = at - dir * (HEAD_LEN * 0.34f * u) + face
+    val h2 = at + dir * (HEAD_LEN * 0.34f * u) + face
+    val ang = Math.toDegrees(atan2(dir.y.toDouble(), dir.x.toDouble())).toFloat()
+    return TapePts(a, g1, h1, h2, c1, q, c2, b, at, ang, -nIn)
 }
+
+private const val HEAD_LEN = 84f   // head length along the tape, in u
+private const val HEAD_DEEP = 46f  // head depth, in u
+private const val HEAD_OUT = 0.75f // share of the head beyond the straight guide-capstan line (its face is there)
 
 /** Distance from [p] to the polyline through [pts]. */
 private fun distToLine(p: Offset, pts: List<Offset>): Float {
@@ -490,6 +569,7 @@ private const val HELD_TAPE = 2
 private fun ReelDeckCanvas(
     look: ReelLook, geo: DeckGeo, modifier: Modifier, ox: Dp, wd: Dp, label: ImageBitmap?, face: ReelFace,
     angT: () -> Float, angB: () -> Float, frac: Float, wind: ReelWind, onLongPress: () -> Unit,
+    counter: () -> Pair<String, String>,
 ) {
     val density = LocalDensity.current
     val rPx = with(density) { (wd * geo.r).roundToPx() }.coerceAtLeast(8)
@@ -629,16 +709,46 @@ private fun ReelDeckCanvas(
         drawCircle(look.post, gr + 4 * u, g)
         drawCircle(chromeBrush(g, gr), gr, g)
         drawCircle(look.postDot, 2.5f * u, g)
-        // head block
-        val head = o + geo.head * d
-        rotate(-48f + geo.headTurn, head) {
-            drawRoundRect(Color.Black.copy(alpha = 0.35f), head + Offset(-22f, -28f) * u, Size(50f, 60f) * u, CornerRadius(8 * u))
-            drawRoundRect(look.headBody, head + Offset(-22f, -30f) * u, Size(50f, 60f) * u, CornerRadius(8 * u))
-            drawRoundRect(chromeBrush(head + Offset(-19f, 0f) * u, 16 * u), head + Offset(-24f, -16f) * u, Size(10f, 32f) * u, CornerRadius(4 * u))
-            drawLine(Color(0xFF222222), head + Offset(-19f, -14f) * u, head + Offset(-19f, 14f) * u, u)
-            val t = measurer.measure("PLAY", TextStyle(color = look.headText, fontSize = (9f * u).toSp(), letterSpacing = (1f * u).toSp()))
-            rotate(90f, head + Offset(8f, 0f) * u) {
-                drawText(t, topLeft = head + Offset(8f * u - t.size.width / 2f, -t.size.height / 2f))
+        // head block: lies along the tape, face on it, with the elapsed-time counter in a window
+        run {
+            val (el, tot) = counter()
+            val L = HEAD_LEN * u
+            val D = HEAD_DEEP * u
+            // local frame: x along the tape, y inward (away from the tape)
+            val ang = tp.headAng
+            val ar = Math.toRadians(ang.toDouble())
+            // local +y on screen is (-sin, cos): is it the inward side?
+            val flip = (-sin(ar) * tp.headIn.x + cos(ar) * tp.headIn.y) < 0
+            val c0 = tp.headAt
+            rotate(ang, c0) {
+                val sgn = if (flip) -1f else 1f   // which local y side the face (outer side) is on
+                val top = if (sgn > 0) -(1f - HEAD_OUT) * D else -HEAD_OUT * D
+                drawRoundRect(Color.Black.copy(alpha = 0.35f), c0 + Offset(-L / 2, top + 3 * u), Size(L, D), CornerRadius(8 * u))
+                drawRoundRect(look.headBody, c0 + Offset(-L / 2, top), Size(L, D), CornerRadius(8 * u))
+                // the chrome face where the tape wraps, with the head gap
+                val fy = if (sgn > 0) HEAD_OUT * D - 7 * u else -HEAD_OUT * D
+                drawRoundRect(chromeBrush(c0 + Offset(0f, fy + 3.5f * u), L * 0.4f), c0 + Offset(-L * 0.32f, fy), Size(L * 0.64f, 7 * u), CornerRadius(3 * u))
+                drawLine(Color(0xFF222222), c0 + Offset(0f, fy), c0 + Offset(0f, fy + 7 * u), u)
+            }
+            // the counter, kept upright enough to read
+            // the counter in the middle of the body, clear of the chrome face
+            val cIn = c0 + tp.headIn * ((HEAD_OUT * D - 7 * u - (1f - HEAD_OUT) * D) / 2f - u)
+            var ta = ang
+            while (ta > 90f) ta -= 180f
+            while (ta < -90f) ta += 180f
+            rotate(ta, cIn) {
+                val big = measurer.measure(el, TextStyle(color = Color.White, fontSize = (14f * u).toSp(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace))
+                val small = measurer.measure(tot, TextStyle(color = look.headText, fontSize = (9f * u).toSp(), fontFamily = FontFamily.Monospace))
+                // one line: the elapsed time big, the length small after it
+                val gapX = 3 * u
+                val ww = big.size.width + gapX + small.size.width + 10 * u
+                val hh = big.size.height + 2 * u
+                drawRoundRect(Color(0xFF07080A), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u))
+                drawRoundRect(Color(0xFF55585E), cIn - Offset(ww / 2, hh / 2), Size(ww, hh), CornerRadius(3 * u), style = Stroke(0.8f * u))
+                val x0 = cIn.x - ww / 2 + 5 * u
+                drawText(big, topLeft = Offset(x0, cIn.y - big.size.height / 2f))
+                drawText(small, topLeft = Offset(x0 + big.size.width + gapX,
+                    cIn.y - big.size.height / 2f + big.firstBaseline - small.firstBaseline))
             }
         }
         // capstan + pinch roller
@@ -658,7 +768,7 @@ private fun ReelDeckCanvas(
             val at = when (what) {
                 HELD_TOP -> ct - Offset(0f, r * 0.55f)
                 HELD_BOTTOM -> cb - Offset(0f, r * 0.55f)
-                else -> head - Offset(0f, 60f * u)
+                else -> tp.headAt - Offset(0f, 70f * u)
             }
             drawBubble(measurer, text, Offset(at.x.coerceIn(96.dp.toPx(), size.width - 96.dp.toPx()), at.y.coerceAtLeast(24.dp.toPx())), look)
         }
@@ -1053,6 +1163,493 @@ private fun StylePill(label: String, on: Boolean, modifier: Modifier, onClick: (
     }
 }
 
+// ====================================================================== cassette (RetroCassette)
+
+// The cassette in units of its width (100); a real cassette is 100.4 x 63.8 mm
+private const val CAS_W = 100f
+private const val CAS_H = 63.8f
+private const val CAS_ASPECT = CAS_W / CAS_H
+private const val SPOOL_MIN = 6.4f   // empty spool (the hub)
+private const val SPOOL_MAX = 19.5f  // a full spool of tape
+private val HUB_L = Offset(28.75f, 31f)
+private val HUB_R = Offset(71.25f, 31f)
+private val CAS_TOP = 46.dp     // the brand plate above the cassette
+private val CAS_BOTTOM = 40.dp  // the side / time row under it
+private val CAS_SIDE = 18.dp
+private val CAS_TAPE = Color(0xFF3A2516)
+// Clear Shell: the guide rollers in the bottom corners the tape runs round
+private val GUIDE_L = Offset(11.5f, 56.5f)
+private val GUIDE_RT = Offset(88.5f, 56.5f)
+private const val GUIDE_R = 2.4f
+
+private class CassetteLook(
+    val clear: Boolean, val shellTop: Color, val shellBottom: Color, val edge: Color, val rim: Color,
+    val labelFill: Color, val window: Color, val windowEdge: Color, val scale: Color,
+    val hub: Color, val hubEdge: Color, val hubHole: Color, val trap: Color, val trapHole: Color, val screw: Color,
+    val pen: Color, val pen2: Color, val tilt: Float,
+)
+
+/** A see-through shell: both tape packs show; the label is a strip along the top. */
+private val CAS_CLEAR = CassetteLook(
+    clear = true, shellTop = Color(0x8CEBF0F5), shellBottom = Color(0x99C8D0D8), edge = Color(0x8C3C4650), rim = Color(0x7346505A),
+    labelFill = Color(0xEBFFFFFF), window = Color(0x0DFFFFFF), windowEdge = Color(0x803C4650), scale = Color(0x8C1E1E1E),
+    hub = Color(0xFFF4F4F4), hubEdge = Color(0xFF9AA0A8), hubHole = Color(0x593C3C3C),
+    trap = Color(0x73BEC6CE), trapHole = Color(0x8C282828), screw = Color(0xFFC9CED4),
+    pen = Color(0xFF1B2A6B), pen2 = Color(0xFF7A7F8C), tilt = 0f,
+)
+
+/** A yellow shell with a big handwritten label (the tape shows through the window), slightly tilted. */
+private val CAS_MIX = CassetteLook(
+    clear = false, shellTop = Color(0xFFFFCF4A), shellBottom = Color(0xFFF2A93B), edge = Color(0xFF9A5C10), rim = Color(0xFFD98F2A),
+    labelFill = Color(0xFFFFFAF0), window = Color(0xD9281408), windowEdge = Color(0xFF9A5C10), scale = Color(0x99FFE6B4),
+    hub = Color(0xFFFFFFFF), hubEdge = Color(0xFFB98C4A), hubHole = Color(0xFF2A1A0E),
+    trap = Color(0xFFE89A30), trapHole = Color(0xFF5A3408), screw = Color(0xFFF7D98A),
+    pen = Color(0xFF2342A8), pen2 = Color(0xFF7A4FB0), tilt = -4f,
+)
+
+/** Where the cassette sits: top-left corner [o] and the scale [s] (px per cassette unit). */
+private class CasGeo(val o: Offset, val s: Float) {
+    fun p(x: Float, y: Float) = o + Offset(x * s, y * s)
+    val center get() = p(CAS_W / 2f, CAS_H / 2f)
+}
+
+private fun casGeo(w: Float, h: Float, top: Float, d: androidx.compose.ui.unit.Density): CasGeo = with(d) {
+    val side = CAS_SIDE.toPx()
+    val availW = w - 2 * side
+    val availH = h - top - CAS_TOP.toPx() - CAS_BOTTOM.toPx()
+    val cw = min(availW, availH * CAS_ASPECT).coerceAtLeast(10f)
+    val s = cw / CAS_W
+    CasGeo(Offset((w - cw) / 2f, top + CAS_TOP.toPx() + (availH - cw / CAS_ASPECT) / 2f), s)
+}
+
+/** Radius of a tape pack holding [share] of the tape, in cassette units. */
+private fun spoolR(share: Float) = sqrt(SPOOL_MIN * SPOOL_MIN + (SPOOL_MAX * SPOOL_MAX - SPOOL_MIN * SPOOL_MIN) * share.coerceIn(0f, 1f))
+
+/** The cassette panel: the brand plate, the cassette, and the side / time row under it. */
+@Composable
+private fun CassetteArea(
+    c: PlayerController, look: ReelLook, w: Dp, h: Dp, label: ImageBitmap?,
+    angL: androidx.compose.runtime.MutableFloatState, angR: androidx.compose.runtime.MutableFloatState,
+    frac: Float, wind: ReelWind, top: Dp, counter: () -> Pair<String, String>,
+) {
+    val cl = if (look.kind == LookKind.MIX) CAS_MIX else CAS_CLEAR
+    Box(Modifier.fillMaxSize()) {
+        CassetteCanvas(c, look, cl, label, { angL.floatValue }, { angR.floatValue }, frac, wind, top, counter)
+        Column(Modifier.padding(start = 22.dp, top = top)) {
+            Text("RetroCassette", color = look.plate, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Text(
+                if (cl.clear) "CLEAR SHELL · TYPE I" else "MIXTAPE", color = look.plate.copy(alpha = 0.7f),
+                fontSize = 9.sp, letterSpacing = 2.sp,
+            )
+        }
+    }
+}
+
+/**
+ * The cassette. Turn a hub with a finger to wind (anticlockwise = forward, like winding with a pencil); a bubble shows
+ * the time and the song jumps there on release. Swipe the cassette sideways for the next / previous song.
+ */
+@Composable
+private fun CassetteCanvas(
+    c: PlayerController, look: ReelLook, cl: CassetteLook, label: ImageBitmap?,
+    angL: () -> Float, angR: () -> Float, frac: Float, wind: ReelWind, top: Dp, counter: () -> Pair<String, String>,
+) {
+    val measurer = rememberTextMeasurer()
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val swipe = remember { androidx.compose.animation.core.Animatable(0f) }
+    var bubble by remember { mutableStateOf<String?>(null) }
+    val w by rememberUpdatedState(wind)
+    val cc by rememberUpdatedState(c)
+    val t = c.currentTrack
+    val title = t?.let { it.title.ifBlank { it.display } } ?: "RetroCassette"
+    val artist = t?.artist.orEmpty()
+    val album = t?.album.orEmpty()
+    Canvas(
+        Modifier.fillMaxSize().pointerInput(cl, top) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val g = casGeo(size.width.toFloat(), size.height.toFloat(), top.toPx(), this)
+                val cen = g.center
+                // in the cassette's own (untilted) frame
+                val p0 = cen + turnBy(down.position - cen, -cl.tilt)
+                val reach = SPOOL_MAX * g.s * 1.05f
+                val onL = (p0 - g.p(HUB_L.x, HUB_L.y)).getDistance() < reach
+                val onR = !onL && (p0 - g.p(HUB_R.x, HUB_R.y)).getDistance() < reach
+                val inside = p0.x in g.o.x..(g.o.x + CAS_W * g.s) && p0.y in g.o.y..(g.o.y + CAS_H * g.s)
+                if (!inside) return@awaitEachGesture
+                // a tap does nothing; moving starts a wind (on a hub) or a swipe (anywhere else)
+                val slop = viewConfiguration.touchSlop
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    if (!ch.pressed) return@awaitEachGesture
+                    if ((ch.position - down.position).getDistance() > slop) break
+                }
+                if (onL || onR) {
+                    if (!w.enabled) return@awaitEachGesture
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val hub = cen + turnBy(g.p(if (onL) HUB_L.x else HUB_R.x, HUB_L.y) - cen, cl.tilt)
+                    fun ang(q: Offset) = Math.toDegrees(atan2((q.y - hub.y).toDouble(), (q.x - hub.x).toDouble())).toFloat()
+                    var a0 = ang(down.position)
+                    val start = w.start()
+                    var target = start
+                    var total = 0f
+                    var released = false
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) { ch.consume(); released = true; break }
+                            val a = ang(ch.position)
+                            var dd = a - a0
+                            while (dd > 180f) dd -= 360f
+                            while (dd < -180f) dd += 360f
+                            a0 = a
+                            total -= dd   // anticlockwise (negative on screen) = forward, as when playing
+                            w.turn(onR, dd)
+                            target = start + (total / 360f * w.msPerTurn).toLong()
+                            w.preview(target)
+                            bubble = w.label(target, total >= 0f)
+                            ch.consume()
+                        }
+                    } finally {
+                        bubble = null
+                        if (released) {
+                            w.commit(target)
+                            // keep showing the target until the player has moved there
+                            scope.launch { kotlinx.coroutines.delay(700); w.preview(null) }
+                        } else w.preview(null)
+                    }
+                } else {
+                    // swipe the cassette out: next (to the left) or previous (to the right) song
+                    var dx = 0f
+                    val wPx = size.width.toFloat()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        dx = ch.position.x - down.position.x
+                        val now = dx
+                        scope.launch { swipe.snapTo(now) }
+                        ch.consume()
+                        if (!ch.pressed) break
+                    }
+                    val far = abs(dx) > 70.dp.toPx()
+                    if (far) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    scope.launch {
+                        if (far) {
+                            val dir = if (dx < 0) -1f else 1f
+                            swipe.animateTo(dir * wPx, androidx.compose.animation.core.tween(170))
+                            if (dir < 0) cc.next() else cc.prev()
+                            swipe.snapTo(-dir * wPx)
+                            swipe.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f))
+                        } else swipe.animateTo(0f, androidx.compose.animation.core.spring())
+                    }
+                }
+            }
+        },
+    ) {
+        val g = casGeo(size.width, size.height, top.toPx(), this)
+        translate(left = swipe.value) {
+            rotate(cl.tilt, g.center) {
+                drawCassette(cl, look, g, label, title, artist, album, frac, angL(), angR(), measurer)
+            }
+        }
+        // under the cassette: the side on the left, elapsed / length on the right
+        val (el, tot) = counter()
+        val rowY = g.o.y + CAS_H * g.s + 12.dp.toPx()
+        val rightX = g.o.x + CAS_W * g.s
+        if (cl.clear) {
+            val big = measurer.measure(el, TextStyle(color = Color(0xFFF2F2F2), fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace))
+            val small = measurer.measure(" / $tot", TextStyle(color = Color(0xFF9A9EA6), fontSize = 11.sp, fontFamily = FontFamily.Monospace))
+            val padX = 8.dp.toPx()
+            val bw = big.size.width + small.size.width + 2 * padX
+            val bh = big.size.height + 4.dp.toPx()
+            val x0 = rightX - bw
+            drawRoundRect(Color(0xFF1B1C1F), Offset(x0, rowY), Size(bw, bh), CornerRadius(5.dp.toPx()))
+            drawText(big, topLeft = Offset(x0 + padX, rowY + 2.dp.toPx()))
+            drawText(small, topLeft = Offset(x0 + padX + big.size.width, rowY + 2.dp.toPx() + big.firstBaseline - small.firstBaseline))
+            val side = measurer.measure("SIDE A", TextStyle(color = look.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp))
+            drawText(side, topLeft = Offset(g.o.x, rowY + (bh - side.size.height) / 2))
+        } else {
+            val tl = measurer.measure("$el / $tot", TextStyle(color = Color.White, fontSize = 17.sp, fontFamily = FontFamily.Cursive, fontWeight = FontWeight.Bold))
+            drawText(tl, topLeft = Offset(rightX - tl.size.width, rowY))
+            val side = measurer.measure("side A", TextStyle(color = look.accent, fontSize = 17.sp, fontFamily = FontFamily.Cursive, fontWeight = FontWeight.Bold))
+            drawText(side, topLeft = Offset(g.o.x, rowY))
+        }
+        bubble?.let { text ->
+            val at = g.p(50f, 17f)
+            drawBubble(measurer, text, Offset(at.x.coerceIn(96.dp.toPx(), size.width - 96.dp.toPx()), at.y), look)
+        }
+    }
+}
+
+private fun DrawScope.drawCover(img: ImageBitmap?, tl: Offset, sz: Size, fallback: Color) {
+    if (img == null) {
+        drawRect(fallback, tl, sz)
+        return
+    }
+    val side = min(img.width, img.height)
+    drawImage(
+        img, IntOffset((img.width - side) / 2, (img.height - side) / 2), IntSize(side, side),
+        IntOffset(tl.x.roundToInt(), tl.y.roundToInt()), IntSize(sz.width.roundToInt().coerceAtLeast(1), sz.height.roundToInt().coerceAtLeast(1)),
+        filterQuality = FilterQuality.Medium,
+    )
+}
+
+private fun DrawScope.drawCassette(
+    cl: CassetteLook, look: ReelLook, g: CasGeo, label: ImageBitmap?, title: String, artist: String, album: String,
+    frac: Float, angL: Float, angR: Float, measurer: TextMeasurer,
+) {
+    val s = g.s
+    val o = g.o
+    val full = Size(CAS_W * s, CAS_H * s)
+    fun sz(w: Float, h: Float) = Size(w * s, h * s)
+    fun text(str: String, px: Float, color: Color, font: FontFamily?, maxW: Float, bold: Boolean = false, spacing: Float = 0f) =
+        measurer.measure(
+            str,
+            TextStyle(color = color, fontSize = px.toSp(), fontFamily = font, fontWeight = if (bold) FontWeight.Bold else null, letterSpacing = spacing.toSp()),
+            overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxW.roundToInt().coerceAtLeast(1)),
+        )
+
+    // shadow and shell
+    drawRoundRect(Color.Black.copy(alpha = 0.10f), o + Offset(0f, 4f * s), full, CornerRadius(5f * s))
+    drawRoundRect(Color.Black.copy(alpha = 0.22f), o + Offset(0f, 1.6f * s), full, CornerRadius(4f * s))
+    drawRoundRect(Brush.verticalGradient(listOf(cl.shellTop, cl.shellBottom), startY = o.y, endY = o.y + full.height), o, full, CornerRadius(4f * s))
+    drawRoundRect(cl.edge, o, full, CornerRadius(4f * s), style = Stroke(0.5f * s))
+    drawRoundRect(cl.rim, g.p(1.2f, 1.2f), sz(97.6f, CAS_H - 2.4f), CornerRadius(3.2f * s), style = Stroke(0.5f * s))
+
+    val rL = spoolR(1f - frac)   // the supply spool empties as the song plays
+    val rR = spoolR(frac)
+    // see-through: the whole tape packs and the tape down to the guides
+    if (cl.clear) {
+        listOf(HUB_L to rL, HUB_R to rR).forEach { (h, r) ->
+            val cc = g.p(h.x, h.y)
+            drawCircle(CAS_TAPE, r * s, cc)
+            for (k in 1..4) drawCircle(Color(0xFF5A3D27), (SPOOL_MIN + (r - SPOOL_MIN) * k / 5f) * s, cc, style = Stroke(0.15f * s))
+            drawCircle(Color(0xB36B4A30), r * s, cc, style = Stroke(0.25f * s))
+        }
+        val ta = tangent(g.p(HUB_L.x, HUB_L.y), rL * s, g.p(GUIDE_L.x - GUIDE_R, GUIDE_L.y)) { p1, p2 -> p1.x < p2.x }
+        val tb = tangent(g.p(HUB_R.x, HUB_R.y), rR * s, g.p(GUIDE_RT.x + GUIDE_R, GUIDE_RT.y)) { p1, p2 -> p1.x > p2.x }
+        drawPath(
+            Path().apply {
+                moveTo(ta.x, ta.y)
+                val a = g.p(GUIDE_L.x - GUIDE_R, GUIDE_L.y); lineTo(a.x, a.y)
+                val a1 = g.p(GUIDE_L.x - GUIDE_R, GUIDE_L.y + GUIDE_R); val a2 = g.p(GUIDE_L.x, GUIDE_L.y + GUIDE_R)
+                quadraticTo(a1.x, a1.y, a2.x, a2.y)
+                val b = g.p(GUIDE_RT.x, GUIDE_RT.y + GUIDE_R); lineTo(b.x, b.y)
+                val b1 = g.p(GUIDE_RT.x + GUIDE_R, GUIDE_RT.y + GUIDE_R); val b2 = g.p(GUIDE_RT.x + GUIDE_R, GUIDE_RT.y)
+                quadraticTo(b1.x, b1.y, b2.x, b2.y)
+                lineTo(tb.x, tb.y)
+            },
+            CAS_TAPE, style = Stroke(0.7f * s, join = StrokeJoin.Round),
+        )
+    }
+
+    // the label
+    if (cl.clear) {
+        drawRoundRect(cl.labelFill, g.p(7f, 5f), sz(86f, 15f), CornerRadius(2.5f * s))
+        drawCover(label, g.p(8.5f, 6.5f), sz(12f, 12f), look.accent)
+        val line1 = text(if (artist.isNotBlank()) "$title — $artist" else title, 4.4f * s, cl.pen, FontFamily.Cursive, 57f * s, bold = true)
+        drawText(line1, topLeft = g.p(23f, 6.4f))
+        drawLine(Color(0xFFC9CCD6), g.p(23f, 13.6f), g.p(81f, 13.6f), 0.3f * s)
+        val line2 = text(album.uppercase(), 2.5f * s, cl.pen2, FontFamily.SansSerif, 57f * s, spacing = 0.3f * s)
+        drawText(line2, topLeft = g.p(23f, 14.4f))
+        drawRoundRect(look.accent, g.p(83f, 6.5f), sz(8.5f, 6.5f), CornerRadius(1f * s))
+        val a = text("A", 4.6f * s, Color.White, FontFamily.SansSerif, 8f * s, bold = true)
+        drawText(a, topLeft = g.p(87.25f, 9.75f) - Offset(a.size.width / 2f, a.size.height / 2f))
+    } else {
+        drawRoundRect(cl.labelFill, g.p(6f, 5f), sz(88f, 40f), CornerRadius(2.5f * s))
+        for (k in 0..3) drawLine(Color(0xFFB9D3F0), g.p(32f, 10f + k * 4.2f), g.p(91f, 10f + k * 4.2f), 0.22f * s)
+        // the cover as a photo sticker, with a bit of tape
+        rotate(-6f, g.p(17f, 14f)) {
+            drawRect(Color.Black.copy(alpha = 0.12f), g.p(8.3f, 6.5f), sz(18f, 19.5f))
+            drawRect(Color.White, g.p(8f, 6f), sz(18f, 19.5f))
+            drawCover(label, g.p(9f, 7f), sz(16f, 15f), look.accent)
+        }
+        rotate(-8f, g.p(17f, 5.6f)) { drawRect(Color(0xD9FFE9A0), g.p(13f, 4.3f), sz(8f, 2.6f)) }
+        val t1 = text("$title ♥", 4.6f * s, cl.pen, FontFamily.Cursive, 59f * s, bold = true)
+        drawText(t1, topLeft = g.p(32f, 4.4f))
+        if (artist.isNotBlank()) drawText(text(artist, 3.4f * s, cl.pen, FontFamily.Cursive, 59f * s), topLeft = g.p(32f, 10.6f))
+        drawText(text(if (album.isNotBlank()) "side A · $album" else "side A", 2.8f * s, cl.pen2, FontFamily.Cursive, 59f * s), topLeft = g.p(32f, 15.4f))
+    }
+
+    // the window: the tape packs (behind a solid label) and the scale
+    drawRoundRect(cl.window, g.p(30f, 24f), sz(40f, 14f), CornerRadius(2f * s))
+    val w0 = g.p(30f, 24f)
+    val w1 = g.p(70f, 38f)
+    clipRect(w0.x, w0.y, w1.x, w1.y) {
+        if (!cl.clear) {
+            drawCircle(CAS_TAPE, rL * s, g.p(HUB_L.x, HUB_L.y))
+            drawCircle(CAS_TAPE, rR * s, g.p(HUB_R.x, HUB_R.y))
+        }
+        for (k in 0..10) {
+            val x = 33f + k * 3.4f
+            drawLine(cl.scale, g.p(x, 24.4f), g.p(x, if (k % 5 == 0) 26.4f else 25.6f), 0.25f * s)
+        }
+        drawRect(Color.White.copy(alpha = 0.10f), w0, Size(w1.x - w0.x, 5f * s))
+    }
+    drawRoundRect(cl.windowEdge, g.p(30f, 24f), sz(40f, 14f), CornerRadius(2f * s), style = Stroke(0.45f * s))
+
+    // the hubs, turning (six teeth inside each)
+    listOf(HUB_L to angL, HUB_R to angR).forEach { (h, ang) ->
+        val hc = g.p(h.x, h.y)
+        drawCircle(cl.hub, 6.4f * s, hc)
+        drawCircle(cl.hubEdge, 6.4f * s, hc, style = Stroke(0.35f * s))
+        drawCircle(cl.hubHole, 4f * s, hc)
+        rotate(ang, hc) {
+            for (k in 0 until 6) rotate(k * 60f, hc) {
+                drawRoundRect(cl.hub, Offset(hc.x + 2.3f * s, hc.y - 0.75f * s), sz(1.9f, 1.5f), CornerRadius(0.3f * s))
+            }
+        }
+    }
+
+    // the lower part with the head opening, holes and screws, and the tape across the bottom
+    val trap = Path().apply {
+        val a = g.p(16f, CAS_H); moveTo(a.x, a.y)
+        val b = g.p(21f, 48f); lineTo(b.x, b.y)
+        val c = g.p(79f, 48f); lineTo(c.x, c.y)
+        val d = g.p(84f, CAS_H); lineTo(d.x, d.y)
+        close()
+    }
+    drawPath(trap, cl.trap)
+    drawPath(trap, cl.rim, style = Stroke(0.45f * s))
+    listOf(Offset(27f, 56f), Offset(50f, 57.5f), Offset(73f, 56f)).forEach { drawCircle(cl.trapHole, 1.7f * s, g.p(it.x, it.y)) }
+    listOf(Offset(4f, 4f), Offset(96f, 4f), Offset(4f, CAS_H - 4f), Offset(96f, CAS_H - 4f), Offset(50f, 51.5f)).forEach {
+        val sc = g.p(it.x, it.y)
+        drawCircle(cl.screw, 1.25f * s, sc)
+        drawCircle(cl.rim, 1.25f * s, sc, style = Stroke(0.2f * s))
+        drawLine(cl.rim, sc - Offset(0.8f * s, 0f), sc + Offset(0.8f * s, 0f), 0.3f * s)
+    }
+    if (cl.clear) {
+        // the tape across the bottom (over the see-through lower part) and the two guide rollers
+        drawLine(CAS_TAPE, g.p(GUIDE_L.x, GUIDE_L.y + GUIDE_R), g.p(GUIDE_RT.x, GUIDE_RT.y + GUIDE_R), 0.7f * s)
+        listOf(GUIDE_L, GUIDE_RT).forEach {
+            val gc = g.p(it.x, it.y)
+            drawCircle(Color.Black.copy(alpha = 0.25f), (GUIDE_R + 0.5f) * s, gc + Offset(0f, 0.4f * s))
+            drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBFC4CA)), center = gc - Offset(0.6f * s, 0.6f * s), radius = GUIDE_R * s * 1.4f), GUIDE_R * s, gc)
+            drawCircle(Color(0xFF7D838B), GUIDE_R * s, gc, style = Stroke(0.3f * s))
+            drawCircle(Color(0xFF5A5F66), 0.7f * s, gc)
+        }
+    } else drawRect(CAS_TAPE, g.p(14f, CAS_H - 1.9f), sz(72f, 1.1f))
+}
+
+/** Clear Shell: a light warm-grey desk with the cover glowing softly at the top. */
+private fun DrawScope.drawClearBackground(haze: ImageBitmap?) {
+    val base = Color(0xFFE6E3DE)
+    drawRect(base)
+    if (haze != null) {
+        val wd = size.width * 1.7f
+        val ht = size.height * 0.7f
+        drawImage(
+            haze, IntOffset.Zero, IntSize(haze.width, haze.height),
+            IntOffset((-(wd - size.width) / 2f).toInt(), (-size.height * 0.12f).toInt()), IntSize(wd.toInt(), ht.toInt()),
+            alpha = 0.6f, filterQuality = FilterQuality.Low,
+        )
+        drawRect(Brush.verticalGradient(listOf(base.copy(alpha = 0f), base), startY = size.height * 0.2f, endY = size.height * 0.55f))
+    }
+}
+
+/** Mixtape: the blurred cover fills the screen, a little darker towards the bottom for the controls. */
+private fun DrawScope.drawMixBackground(haze: ImageBitmap?) {
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF5B3A8C), Color(0xFF2B1F3F))))
+    if (haze != null) {
+        val side = max(size.width, size.height) * 1.2f
+        drawImage(
+            haze, IntOffset.Zero, IntSize(haze.width, haze.height),
+            IntOffset(((size.width - side) / 2f).toInt(), ((size.height - side) / 2f).toInt()), IntSize(side.toInt(), side.toInt()),
+            alpha = 0.9f, filterQuality = FilterQuality.Low,
+        )
+    }
+    drawRect(Color(0xFF1C1430).copy(alpha = 0.32f))
+    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF1C1430).copy(alpha = 0.55f)), startY = size.height * 0.45f, endY = size.height))
+}
+
+/** Clear Shell: a green-to-red LED level meter, left and right. */
+@Composable
+private fun LedMeter(c: PlayerController, modifier: Modifier) {
+    val on = c.hasVisPermission && c.visMode != VisMode.OFF
+    val (left, right) = stereoLevels(c, on)
+    val measurer = rememberTextMeasurer()
+    Canvas(modifier) {
+        val px = 1.dp.toPx()
+        // a white-to-silver panel, like brushed aluminium
+        drawRoundRect(Color.Black.copy(alpha = 0.18f), Offset(0f, 2 * px), size, CornerRadius(12 * px))
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFFBFBFC), Color(0xFFE1E3E6), Color(0xFFC2C6CB))), Offset.Zero, size, CornerRadius(12 * px))
+        drawRoundRect(Color(0xFF9AA0A8), Offset.Zero, size, CornerRadius(12 * px), style = Stroke(1 * px))
+        drawRoundRect(Color.White.copy(alpha = 0.8f), Offset(1.5f * px, 1.5f * px), Size(size.width - 3 * px, size.height * 0.45f), CornerRadius(11 * px), style = Stroke(0.8f * px))
+        val n = 22
+        val padX = 12 * px
+        val labW = 14 * px
+        val gap = 3 * px
+        val rowH = min(13 * px, (size.height - 3 * 8 * px) / 2f)
+        val segW = (size.width - 2 * padX - labW - gap * (n - 1)) / n
+        val y0 = (size.height - 2 * rowH - 8 * px) / 2f
+        listOf("L" to left.floatValue, "R" to right.floatValue).forEachIndexed { row, (ch, v) ->
+            val y = y0 + row * (rowH + 8 * px)
+            val t = measurer.measure(ch, TextStyle(color = Color(0xFF3A3C40), fontSize = 10.sp, fontWeight = FontWeight.Bold))
+            drawText(t, topLeft = Offset(padX, y + (rowH - t.size.height) / 2f))
+            val lit = if (on) (v / 1.05f * n).roundToInt() else 0
+            for (i in 0 until n) {
+                val col = if (i < 14) Color(0xFF35C759) else if (i < 18) Color(0xFFFFCC00) else Color(0xFFFF3B30)
+                val x = padX + labW + i * (segW + gap)
+                if (i < lit) {
+                    drawRoundRect(col.copy(alpha = 0.3f), Offset(x - 1.5f * px, y - 1.5f * px), Size(segW + 3 * px, rowH + 3 * px), CornerRadius(3 * px))
+                    drawRoundRect(col, Offset(x, y), Size(segW, rowH), CornerRadius(2 * px))
+                } else {
+                    drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset(x, y), Size(segW, rowH), CornerRadius(2 * px))
+                    drawRoundRect(Color.Black.copy(alpha = 0.12f), Offset(x, y), Size(segW, rowH), CornerRadius(2 * px), style = Stroke(0.6f * px))
+                }
+            }
+        }
+    }
+}
+
+/** Mixtape: soft pastel spectrum pills (or a scope line). */
+@Composable
+private fun PastelSpectrum(c: PlayerController, modifier: Modifier) {
+    val cols = listOf(Color(0xFFFF9EC7), Color(0xFFFFD24A), Color(0xFF8EF0C4), Color(0xFF8EC5FF))
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val px = 1.dp.toPx()
+        if (!c.hasVisPermission || c.visMode == VisMode.OFF) {
+            var x = 4 * px
+            var i = 0
+            while (x < w) { drawCircle(cols[i % 4].copy(alpha = 0.6f), 2.5f * px, Offset(x, h - 4 * px)); x += 14 * px; i++ }
+            return@Canvas
+        }
+        when (c.visMode) {
+            VisMode.SPECTRUM -> {
+                val bars = c.spectrum
+                val n = bars.size
+                if (n == 0) return@Canvas
+                val slot = w / n
+                val bw = min(slot * 0.62f, 16 * px)
+                for (i in 0 until n) {
+                    val bh = max(bw, bars[i] * h)
+                    val x = i * slot + (slot - bw) / 2
+                    drawRoundRect(cols[i % 4].copy(alpha = 0.92f), Offset(x, h - bh), Size(bw, bh), CornerRadius(bw / 2))
+                }
+            }
+            VisMode.SCOPE -> {
+                val wf = c.waveform
+                if (wf.size > 1) {
+                    val p = Path()
+                    wf.forEachIndexed { i, v ->
+                        val x = i * w / (wf.size - 1)
+                        val y = h / 2 - v * h * 0.45f
+                        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                    }
+                    drawPath(p, Brush.horizontalGradient(cols), style = Stroke(3 * px, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+            VisMode.OFF -> Unit
+        }
+    }
+}
+
 // ====================================================================== song, format, position
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1068,7 +1665,7 @@ private fun ReelSongInfo(c: PlayerController, titleSize: Int) {
     Column(Modifier.fillMaxWidth()) {
         Text(
             t?.let { it.title.ifBlank { it.display } } ?: "RetroReel",
-            color = look.text, fontSize = titleSize.sp, fontWeight = FontWeight.Bold,
+            color = look.text, fontSize = titleSize.sp, fontWeight = FontWeight.Bold, fontFamily = look.titleFont,
             maxLines = 1, softWrap = false, modifier = Modifier.reelMarquee(),
         )
         Text(
@@ -1116,39 +1713,16 @@ private fun ReelFormat(c: PlayerController) {
     }
 }
 
+/** Volume (the time is on the head's counter; seek with the reels or the tape). */
 @Composable
-private fun ReelSeek(c: PlayerController) {
+private fun ReelVolume(c: PlayerController) {
     val look = LocalReel.current
-    val radio = c.currentTrack?.isStream == true
-    Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-            Text(formatTime(c.positionMs), color = look.dim, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterStart))
-            if (look.silver) TapeCounter(c, Modifier.align(Alignment.Center))
-            Text(
-                if (radio) "LIVE" else if (c.durationMs > 0) (if (c.showRemaining) "-" + formatTime(c.durationMs - c.positionMs) else formatTime(c.durationMs)) else "",
-                color = if (radio) look.accent else look.dim, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.CenterEnd).clickable(
-                    remember { MutableInteractionSource() }, indication = null,
-                ) { c.showRemaining = !c.showRemaining },
-            )
-        }
-        SeekBar(c, Modifier.fillMaxWidth().height(22.dp))
-    }
-}
-
-/** Mechanical tape counter: the seconds played, on four black number wheels. */
-@Composable
-private fun TapeCounter(c: PlayerController, modifier: Modifier) {
-    val n = ((c.positionMs / 1000) % 10000).toInt()
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        "%04d".format(n).forEach { d ->
-            Box(
-                Modifier.background(Color(0xFF0D0D0D), RoundedCornerShape(2.dp)).border(1.dp, Color(0xFF555555), RoundedCornerShape(2.dp))
-                    .padding(horizontal = 3.dp),
-            ) {
-                Text(d.toString(), color = Color(0xFFF2F2F2), fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            }
-        }
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphIcon(Glyph.SPEAKER, look.dim, Modifier.size(14.dp))
+        Spacer(Modifier.width(10.dp))
+        HBar(c.volume, { c.setVolumeLevel(it) }, Modifier.weight(1f).height(26.dp), fill = look.accent, onFinished = { c.endVolumeDrag() })
+        Spacer(Modifier.width(10.dp))
+        GlyphIcon(Glyph.SPEAKER, look.dim, Modifier.size(18.dp))
     }
 }
 
@@ -1230,7 +1804,8 @@ private fun GlassKey(k: Key, size: Dp, main: Boolean = false, on: Boolean = fals
     val look = LocalReel.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val shape = if (main) CircleShape else RoundedCornerShape(16.dp)
+    val mix = look.kind == LookKind.MIX
+    val shape = if (main || mix) CircleShape else RoundedCornerShape(16.dp)
     Box(
         Modifier.size(size)
             .drawBehind {
@@ -1241,14 +1816,19 @@ private fun GlassKey(k: Key, size: Dp, main: Boolean = false, on: Boolean = fals
             }
             .clip(shape)
             .background(
-                if (main) look.accent.copy(alpha = if (pressed) 0.30f else 0.16f) else Color.White.copy(alpha = if (pressed) 0.18f else 0.07f),
+                if (main && mix) look.accent.copy(alpha = if (pressed) 0.8f else 1f)
+                else if (main) look.accent.copy(alpha = if (pressed) 0.30f else 0.16f)
+                else Color.White.copy(alpha = if (pressed) 0.26f else if (mix) 0.16f else 0.07f),
                 shape,
             )
-            .border(1.dp, if (main || on) look.accent else Color.White.copy(alpha = 0.18f), shape)
+            .border(1.dp, if (main || on) look.accent else Color.White.copy(alpha = if (mix) 0.3f else 0.18f), shape)
             .clickable(src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        KeyIcon(k, if (main || on) look.accent else Color(0xFFDCE9F3), Modifier.size(size * if (main) 0.40f else 0.36f))
+        KeyIcon(
+            k, if (main && mix) Color(0xFF3A2400) else if (main || on) look.accent else if (mix) Color.White else Color(0xFFDCE9F3),
+            Modifier.size(size * if (main) 0.40f else 0.36f),
+        )
     }
 }
 
@@ -1378,7 +1958,7 @@ private fun MenuKey(text: String, on: Boolean, modifier: Modifier, fontSize: Int
                 .clickable(src, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            val col = if (on) look.accent else Color(0xFF9FE8FF)
+            val col = if (on) look.accent else look.keyText
             if (lines) MenuLines(col, Modifier)
             else Text(text, color = col, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp)
         }
@@ -1404,15 +1984,20 @@ private fun ReelVis(c: PlayerController, modifier: Modifier) {
     val look = LocalReel.current
     val a = LocalActions.current
     val tapMod = modifier.tap { if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode() }
-    if (look.silver) VuMeters(c, tapMod) else NeonSpectrum(c, tapMod)
+    when (look.kind) {
+        LookKind.SILVER -> VuMeters(c, tapMod)
+        LookKind.NIGHT -> NeonSpectrum(c, tapMod)
+        LookKind.CLEAR -> LedMeter(c, tapMod)
+        LookKind.MIX -> PastelSpectrum(c, tapMod)
+    }
 }
 
 /** Studio Silver: two lit VU meters; the needles follow the music with meter-like rise and fall. */
+/** Left and right meter levels (0 .. 1.05, 0.55 = this song's usual level), auto-ranging; used by the VU and LED meters. */
 @Composable
-private fun VuMeters(c: PlayerController, modifier: Modifier) {
+private fun stereoLevels(c: PlayerController, on: Boolean): Pair<androidx.compose.runtime.FloatState, androidx.compose.runtime.FloatState> {
     val left = remember { mutableFloatStateOf(0f) }
     val right = remember { mutableFloatStateOf(0f) }
-    val on = c.hasVisPermission && c.visMode != VisMode.OFF
     val playing = c.playState == PlayState.PLAYING
     LaunchedEffect(on, playing) {
         var last = 0L
@@ -1465,6 +2050,13 @@ private fun VuMeters(c: PlayerController, modifier: Modifier) {
             if (!(on && playing) && left.floatValue < 0.002f && right.floatValue < 0.002f) break
         }
     }
+    return left to right
+}
+
+@Composable
+private fun VuMeters(c: PlayerController, modifier: Modifier) {
+    val on = c.hasVisPermission && c.visMode != VisMode.OFF
+    val (left, right) = stereoLevels(c, on)
     val measurer = rememberTextMeasurer()
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf("L" to left, "R" to right).forEach { (ch, v) ->

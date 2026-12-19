@@ -513,6 +513,7 @@ internal fun VinylMenuWindow(c: PlayerController, close: () -> Unit, openRecord:
         "VIEW" to listOf(
             MenuItem("Lyrics") { c.openLyrics() },
         ) + (if (s.isTurntable) listOf(MenuItem("Record style: ${c.recordStyle.label}") { openRecord() })
+        else if (s.isCassette) emptyList()
         else listOf(MenuItem("Reel style: ${reelStyleLabel(c.reelStyle)}") { openRecord() })) + listOf(
             MenuItem("Visualizer: ${if (c.hasVisPermission) c.visMode.label else "needs permission"}") {
                 if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode()

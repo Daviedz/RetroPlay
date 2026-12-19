@@ -50,7 +50,9 @@ data class Skin(
     /** RetroVinyl itself: the turntable screen (VinylScreen) and its record styles. */
     val isTurntable: Boolean get() = id == SkinId.VINYL
     /** RetroReel: the reel-to-reel tape deck screen (ReelScreen), Studio Silver or Night Studio. */
-    val isReel: Boolean get() = id == SkinId.REEL_SILVER || id == SkinId.REEL_NIGHT
+    /** The tape family (RetroReel and RetroCassette): they share ReelScreen. */
+    val isReel: Boolean get() = id == SkinId.REEL_SILVER || id == SkinId.REEL_NIGHT || isCassette
+    val isCassette: Boolean get() = id == SkinId.CASSETTE_CLEAR || id == SkinId.CASSETTE_MIX
     /** Classic Pixel only: the green-orange-red volume bar. Other skins use [volumeFill]. */
     val rainbowVolume: Boolean get() = id == SkinId.CLASSIC
     /** Graphite: seek and balance bars use the volume bar's single colour instead of the green-yellow-orange seek and green/red balance. */
@@ -214,6 +216,35 @@ val ReelNightSkin = VinylSkin.copy(
     overlay = Color(0xFF04070D),
 )
 
+/** RetroCassette Clear Shell: a see-through cassette on a light desk; the windows are charcoal glass with a red accent. */
+val CassetteClearSkin = ReelSilverSkin.copy(
+    id = SkinId.CASSETTE_CLEAR,
+    ledOn = Color(0xFFE8402D), activeGlyph = Color(0xFFE8402D),
+    volumeFill = Color(0xFFE8402D), balanceFill = Color(0xFFE8402D), seekFill = Color(0xFFE8402D),
+    eqCurve = Color(0xFFE8402D), listSelBg = Color(0x66E8402D), titleStripe = Color(0x66FF8A80),
+    groove = Color(0x2E000000),
+)
+
+/** RetroCassette Mixtape: a yellow cassette with a handwritten label over the blurred cover; purple glass, yellow accent. */
+val CassetteMixSkin = ReelNightSkin.copy(
+    id = SkinId.CASSETTE_MIX,
+    desktop = Color(0xFF1C1430),
+    faceTop = Color(0xEB2E2148), faceBottom = Color(0xEB1A1230),
+    titleText = Color(0xFFFFFFFF), titleStripe = Color(0x66FFD24A),
+    lcdTop = Color(0x99140E24), lcdBottom = Color(0x990C0818),
+    lcdText = Color(0xFFFFFFFF), lcdDim = Color(0xFF6A5A88), lcdLabel = Color(0xFFCBBEE6),
+    btnText = Color(0xFFFFFFFF),
+    ledOn = Color(0xFFFFD24A), activeGlyph = Color(0xFFFFD24A),
+    volumeFill = Color(0xFFFFD24A), balanceFill = Color(0xFFFFD24A), seekFill = Color(0xFFFFD24A),
+    eqCurve = Color(0xFFFFD24A), eqCurveBg = Color(0x99140E24),
+    visBars = listOf(Color(0xFFFF9EC7), Color(0xFFFFD24A), Color(0xFF8EF0C4)), visPeak = Color(0xFFFFFFFF),
+    listBg = Color(0x99140E24), listText = Color(0xFFF2ECFF), listSelBg = Color(0x55FFD24A),
+    menuBg = Color(0xFF2E2148), menuText = Color(0xFFFFFFFF),
+    labelText = Color(0xFFCBBEE6),
+    overlay = Color(0xFF120C20),
+    groove = Color(0x33FFFFFF),
+)
+
 fun skinFor(id: SkinId): Skin = when (id) {
     SkinId.CLASSIC -> ClassicSkin
     SkinId.MODERN -> ModernSkin
@@ -221,6 +252,8 @@ fun skinFor(id: SkinId): Skin = when (id) {
     SkinId.VINYL -> VinylSkin
     SkinId.REEL_SILVER -> ReelSilverSkin
     SkinId.REEL_NIGHT -> ReelNightSkin
+    SkinId.CASSETTE_CLEAR -> CassetteClearSkin
+    SkinId.CASSETTE_MIX -> CassetteMixSkin
 }
 
 val LocalSkin = staticCompositionLocalOf { ClassicSkin }
