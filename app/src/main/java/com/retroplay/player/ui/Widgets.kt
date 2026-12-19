@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -147,6 +148,15 @@ fun DrawScope.bevelRect(topLeft: Offset, sz: Size, top: Color, bottom: Color, li
 @Composable
 fun Modifier.tap(onClick: () -> Unit): Modifier =
     this.clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+
+/** A tap, and a hold that opens the skin card (album art and visualiser of the window skins). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.tapOrSkins(c: com.retroplay.player.player.PlayerController, onClick: () -> Unit): Modifier =
+    this.combinedClickable(
+        remember { MutableInteractionSource() }, indication = null,
+        onLongClick = { c.showSkinPicker = true }, onClick = onClick,
+    )
 
 // ============================================================ windows
 
@@ -572,7 +582,7 @@ fun ArtImage(track: Track?, modifier: Modifier = Modifier) {
 fun VisDisplay(c: PlayerController, modifier: Modifier = Modifier, segmented: Boolean = false) {
     val s = LocalSkin.current
     val a = LocalActions.current
-    Canvas(modifier.tap { if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode() }) {
+    Canvas(modifier.tapOrSkins(c) { if (!c.hasVisPermission) a.requestVis() else c.cycleVisMode() }) {
         val w = size.width
         val h = size.height
         val px = 1.dp.toPx()

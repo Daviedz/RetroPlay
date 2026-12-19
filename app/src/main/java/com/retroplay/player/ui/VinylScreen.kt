@@ -237,6 +237,9 @@ fun VinylScreen(c: PlayerController) {
         RecordStyle.PHOTO -> photo?.let { RecordBg(image = it, sharp = true) }
     }
     val openRecord = { panel = VinylPanel.RECORD }
+    // hold the record = the skin card; swipe it sideways = next (left) / previous (right) song
+    val openSkins = { c.showSkinPicker = true }
+    val swipeSong: (Int) -> Unit = { dir -> if (dir < 0) c.next() else c.prev() }
 
     // Record spin: 33 1/3 rpm while playing, stops where it is on pause
     val playing = c.playState == PlayState.PLAYING
@@ -293,7 +296,7 @@ fun VinylScreen(c: PlayerController) {
         }
     }
     // Full-screen windows (panels, lyrics, library, search) float over the blurred player
-    val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
+    val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity || c.showSkinPicker
     val insets = if (landscape && c.fullScreen >= 1) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
     else Modifier.safeDrawingPadding()
 
@@ -308,7 +311,7 @@ fun VinylScreen(c: PlayerController) {
                         val r = min(maxHeight.value * 0.44f, maxWidth.value / 2.75f).dp
                         val cx = maxWidth / 2 - r * 0.23f
                         val cy = maxHeight / 2 + r * 0.03f
-                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord, armLabel, dropArm)
+                        Deck(Modifier.fillMaxSize(), cx, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openSkins, armLabel, dropArm, swipeSong)
                         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MenuButton { toggle(VinylPanel.MENU) }
                             LibraryButton(c)
@@ -344,7 +347,7 @@ fun VinylScreen(c: PlayerController) {
                 val cy = maxWidth * 0.05f + r
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().height(cy + r * 1.14f)) {
-                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openRecord, armLabel, dropArm)
+                        Deck(Modifier.fillMaxSize(), r * 0.56f, cy, r, arm, label, { spin.floatValue }, armDeg, bg, openSkins, armLabel, dropArm, swipeSong)
                         // Top-right corner, off the record and above the counterweight (beside the camera, not under it)
                         Row(
                             Modifier.align(Alignment.TopEnd).padding(top = statusTop + 10.dp, end = 14.dp),
@@ -754,6 +757,7 @@ private fun Deck(
     art: ImageBitmap?, spin: () -> Float, armDeg: Float,
     bg: RecordBg? = null, onLongPress: () -> Unit = {},
     armLabel: (Float) -> String = { "" }, onArmDrop: (Float) -> Unit = {},
+    onSwipe: (Int) -> Unit = {},
 ) {
     val rPx = with(androidx.compose.ui.platform.LocalDensity.current) { r.roundToPx() }
     val disc by produceState(synchronized(recordCache) { recordCache[rPx] }, rPx) {
@@ -772,6 +776,9 @@ private fun Deck(
     val shownDeg = dragDeg ?: (dropDeg + (armDeg - dropDeg) * release.value)
     val shown by rememberUpdatedState(shownDeg)
     val drop by rememberUpdatedState(onArmDrop)
+    val swipeTo by rememberUpdatedState(onSwipe)
+    // the record slides out sideways and the next one slides in (the arm stays)
+    val slide = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val measurer = rememberTextMeasurer()
@@ -792,7 +799,45 @@ private fun Deck(
                         (v.x * kotlin.math.cos(t) - v.y * kotlin.math.sin(t)).toFloat(),
                         (v.x * kotlin.math.sin(t) + v.y * kotlin.math.cos(t)).toFloat(),
                     )
-                    if (!arm.hit(local, 24.dp.toPx() / u)) return@awaitEachGesture
+                    if (!arm.hit(local, 24.dp.toPx() / u)) {
+                        // on the record: a sideways swipe changes the song (a still hold is the long press above)
+                        val cen = Offset(cx.toPx(), cy.toPx())
+                        if ((down.position - cen).getDistance() > r.toPx()) return@awaitEachGesture
+                        val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            if (!ch.pressed || ch.isConsumed) return@awaitEachGesture
+                            val mv = ch.position - down.position
+                            if (mv.getDistance() > slop) {
+                                if (kotlin.math.abs(mv.x) < kotlin.math.abs(mv.y)) return@awaitEachGesture
+                                break
+                            }
+                        }
+                        var dx = 0f
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            dx = ch.position.x - down.position.x
+                            val now = dx
+                            scope.launch { slide.snapTo(now) }
+                            ch.consume()
+                            if (!ch.pressed) break
+                        }
+                        val far = kotlin.math.abs(dx) > 70.dp.toPx()
+                        val wPx = size.width.toFloat()
+                        if (far) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch {
+                            if (far) {
+                                val dir = if (dx < 0) -1f else 1f
+                                slide.animateTo(dir * wPx, tween(180))
+                                swipeTo(dir.toInt())
+                                slide.snapTo(-dir * wPx)
+                                slide.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f))
+                            } else slide.animateTo(0f, androidx.compose.animation.core.spring())
+                        }
+                        return@awaitEachGesture
+                    }
                     down.consume()
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val lo = min(arm.rest, arm.end)
@@ -823,8 +868,10 @@ private fun Deck(
     ) {
         val c = Offset(cx.toPx(), cy.toPx())
         val rp = r.toPx()
-        if (bg != null && grooves != null) drawCustomRecord(c, rp, art, spin(), bg, grooves!!)
-        else drawRecord(c, rp, art, spin(), disc)
+        translate(left = slide.value) {
+            if (bg != null && grooves != null) drawCustomRecord(c, rp, art, spin(), bg, grooves!!)
+            else drawRecord(c, rp, art, spin(), disc)
+        }
         drawTonearm(c, rp / 470f, arm, shownDeg)
         dragDeg?.let { d -> drawArmBubble(c, rp / 470f, arm, d, armLabel(d), measurer) }
     }

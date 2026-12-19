@@ -280,6 +280,8 @@ fun ReelScreen(c: PlayerController) {
     }
     val face = remember(c.reelStyle, c.reelColor, reelPhoto) { ReelFace(c.reelStyle, c.reelColor, reelPhoto) }
     val openStyle = { panel = VinylPanel.RECORD }
+    // hold the reels (or the cassette) = the skin card
+    val openSkins = { c.showSkinPicker = true }
     // the head's counter: elapsed, and the length under it (LIVE for radio)
     val counter = {
         val radio = c.currentTrack?.isStream == true
@@ -343,7 +345,7 @@ fun ReelScreen(c: PlayerController) {
         }
     }
 
-    val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity
+    val covered = (panel != VinylPanel.NONE && panel != VinylPanel.RECORD) || c.showLyrics || c.libraryTab != null || c.showSearch || c.showFidelity || c.showSkinPicker
     val conf = LocalConfiguration.current
     val landscape = conf.screenWidthDp > conf.screenHeightDp
     // Studio Silver in portrait: light metal under the status bar, so dark status icons while it is shown
@@ -386,7 +388,7 @@ fun ReelScreen(c: PlayerController) {
                         } else BoxWithConstraints(Modifier.fillMaxHeight().width(
                             (conf.screenHeightDp.dp / GEO_LANDSCAPE.aspect).coerceAtMost(conf.screenWidthDp.dp * 0.62f)
                         )) {
-                            DeckArea(look, GEO_LANDSCAPE, maxWidth, maxHeight, label, face, angT, angB, shownFrac, wind, top = 8.dp, onLongPress = openStyle, counter = counter)
+                            DeckArea(look, GEO_LANDSCAPE, maxWidth, maxHeight, label, face, angT, angB, shownFrac, wind, top = 8.dp, onLongPress = openSkins, counter = counter)
                         }
                         Column(
                             Modifier.weight(1f).fillMaxHeight().then(insets).padding(start = 12.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -414,7 +416,7 @@ fun ReelScreen(c: PlayerController) {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxWidth().height(deckH)) {
                                 if (look.cassette) CassetteArea(c, look, fullW, deckH, label, angB, angT, shownFrac, wind, top = statusTop + 10.dp, counter = counter)
-                                else DeckArea(look, GEO_PORTRAIT, fullW, deckH, label, face, angT, angB, shownFrac, wind, top = statusTop + 10.dp, onLongPress = openStyle, counter = counter)
+                                else DeckArea(look, GEO_PORTRAIT, fullW, deckH, label, face, angT, angB, shownFrac, wind, top = statusTop + 10.dp, onLongPress = openSkins, counter = counter)
                             }
                             Column(
                                 Modifier.weight(1f).fillMaxWidth()
@@ -692,7 +694,7 @@ private fun ReelDeckCanvas(
                 val onTape = !onTop && !onBot && w.enabled &&
                     distToLine(down.position, listOf(tp.g1, tp.h1, tp.h2, tp.c1, tp.c2)) < 26.dp.toPx()
                 if (!onTop && !onBot && !onTape) return@awaitEachGesture
-                // A tap does nothing, holding a reel still opens the reel style, moving winds
+                // A tap does nothing, holding a reel still opens the skin card, moving winds
                 val slop = viewConfiguration.touchSlop
                 val kind = withTimeoutOrNull(if (onTape) 600_000L else 550L) {
                     var k = 0
@@ -1294,14 +1296,23 @@ private fun CassetteCanvas(
                 val onR = !onL && (p0 - g.p(HUB_R.x, HUB_R.y)).getDistance() < reach
                 val inside = p0.x in g.o.x..(g.o.x + CAS_W * g.s) && p0.y in g.o.y..(g.o.y + CAS_H * g.s)
                 if (!inside) return@awaitEachGesture
-                // a tap does nothing; moving starts a wind (on a hub) or a swipe (anywhere else)
+                // a tap does nothing; holding still opens the skin card; moving starts a wind (on a hub) or a swipe
                 val slop = viewConfiguration.touchSlop
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                    if (!ch.pressed) return@awaitEachGesture
-                    if ((ch.position - down.position).getDistance() > slop) break
+                val moved = withTimeoutOrNull(550L) {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                        if (!ch.pressed) return@withTimeoutOrNull false
+                        if ((ch.position - down.position).getDistance() > slop) break
+                    }
+                    true
                 }
+                if (moved == null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    cc.showSkinPicker = true
+                    return@awaitEachGesture
+                }
+                if (!moved) return@awaitEachGesture
                 if (onL || onR) {
                     if (!w.enabled) return@awaitEachGesture
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

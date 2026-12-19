@@ -129,6 +129,8 @@ class PlayerController(private val app: Application) {
 
     // ---- song search window + lyrics overlay
     var showSearch by mutableStateOf(false)
+    /** The skin card (hold the middle of the player). */
+    var showSkinPicker by mutableStateOf(false)
     var addToListTracks by mutableStateOf<List<Track>?>(null)   // songs waiting for a playlist name
     var showLyrics by mutableStateOf(false); private set
     var lyrics by mutableStateOf<LyricsResult?>(null); private set

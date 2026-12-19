@@ -126,6 +126,7 @@ fun PlayerScreen(c: PlayerController, actions: UiActions) {
                 AddToPlaylistDialog(c)
                 LyricsOverlay(c)
                 FidelitySheet(c)
+                if (c.showSkinPicker) SkinPicker(c)
             } }
             Updater.available?.let { u ->
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application

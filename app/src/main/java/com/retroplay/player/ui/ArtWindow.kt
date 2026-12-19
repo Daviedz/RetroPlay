@@ -46,7 +46,7 @@ private fun ArtRow(c: PlayerController, side: Dp) {
     val t = c.currentTrack
     val big = side >= 200.dp
     Row(Modifier.fillMaxWidth().height(side)) {
-        ArtImage(t, Modifier.size(side).tap { c.libraryTab = LibTab.ALBUMS })
+        ArtImage(t, Modifier.size(side).tapOrSkins(c) { c.libraryTab = LibTab.ALBUMS })
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
